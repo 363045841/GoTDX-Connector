@@ -54,7 +54,7 @@ go build -o tdx-api.exe ./services/tdx-api
 
 ### 实时 K 线 SSE
 
-`GET /api/v1/market-data/sources/gotdx/stream?symbol=600519&period=5min&barAggregation=original`
+`GET /api/v1/market-data/sources/gotdx/stream?symbol=600519&period=5&barAggregation=original`
 
 - 响应 `text/event-stream`，每条消息是一行无名 `data: <json>`；所有帧共用信封 `{type, seq, ts}`，`seq` 是连接级单调序号，`ts` 是服务端毫秒时间。
 - 首帧 `hello` 回显订阅身份与快照条数：`{type:'hello',instruments,period,adjustment,snapshotSize}`。

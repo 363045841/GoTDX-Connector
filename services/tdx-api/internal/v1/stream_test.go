@@ -275,7 +275,7 @@ func TestV1StreamEndToEnd(t *testing.T) {
 	fetch.set(live.Bar{Timestamp: 1000, Close: 10}, live.Bar{Timestamp: 2000, Close: 11}, live.Bar{Timestamp: 3000, Close: 12})
 	srv, hub := newLiveTestServer(t, fetch, 30*time.Millisecond)
 
-	resp, reader, cancel := openStream(t, srv, "instruments=gotdx:stock:1:600519&period=5min&barAggregation=original")
+	resp, reader, cancel := openStream(t, srv, "instruments=gotdx:stock:1:600519&period=5&barAggregation=original")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -329,8 +329,8 @@ func TestV1StreamSharesSeriesAcrossConnections(t *testing.T) {
 	fetch.set(live.Bar{Timestamp: 1000, Close: 10})
 	srv, hub := newLiveTestServer(t, fetch, time.Hour)
 
-	_, a, cancelA := openStream(t, srv, "instruments=gotdx:stock:1:600519,gotdx:stock:1:600519&period=daily")
-	_, b, cancelB := openStream(t, srv, "instruments=gotdx:stock:1:600519&period=daily")
+	_, a, cancelA := openStream(t, srv, "instruments=gotdx:stock:1:600519,gotdx:stock:1:600519&period=D")
+	_, b, cancelB := openStream(t, srv, "instruments=gotdx:stock:1:600519&period=D")
 	a.nextData(t) // hello
 	b.nextData(t) // hello
 	if snap := a.nextData(t); snap["instrumentId"] != "gotdx:stock:1:600519" {
@@ -356,10 +356,10 @@ func TestV1StreamRejectsBadRequests(t *testing.T) {
 		want  string
 	}{
 		{"instruments=gotdx:stock:1:600519&period=2min", http.StatusBadRequest, v1CodeUnsupportedCapability},
-		{"instruments=gotdx:stock:1:600519,gotdx:nope:9:600519&period=5min", http.StatusBadRequest, v1CodeInvalidRequest},
-		{"instruments=&period=5min", http.StatusBadRequest, v1CodeInvalidRequest},
-		{"instruments=gotdx:stock:1:999999&period=5min", http.StatusBadRequest, v1CodeInvalidRequest},
-		{"instruments=gotdx:index:1:000001&period=5min&adjustment=qfq", http.StatusBadRequest, v1CodeUnsupportedCapability},
+		{"instruments=gotdx:stock:1:600519,gotdx:nope:9:600519&period=5", http.StatusBadRequest, v1CodeInvalidRequest},
+		{"instruments=&period=5", http.StatusBadRequest, v1CodeInvalidRequest},
+		{"instruments=gotdx:stock:1:999999&period=5", http.StatusBadRequest, v1CodeInvalidRequest},
+		{"instruments=gotdx:index:1:000001&period=5&adjustment=qfq", http.StatusBadRequest, v1CodeUnsupportedCapability},
 	}
 	for _, tc := range cases {
 		resp, err := http.Get(srv.URL + "/api/v1/market-data/sources/gotdx/stream?" + tc.query)
@@ -373,7 +373,7 @@ func TestV1StreamRejectsBadRequests(t *testing.T) {
 			t.Fatalf("%s → %d %s, want %d containing %s", tc.query, resp.StatusCode, body.String(), tc.code, tc.want)
 		}
 	}
-	resp, _ := http.Get(srv.URL + "/api/v1/market-data/sources/other/stream?instruments=gotdx:stock:1:600519&period=5min")
+	resp, _ := http.Get(srv.URL + "/api/v1/market-data/sources/other/stream?instruments=gotdx:stock:1:600519&period=5")
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown source status = %d, want 404", resp.StatusCode)
@@ -496,7 +496,7 @@ func TestV1StreamCarriesMultipleInstruments(t *testing.T) {
 	fetch.set(live.Bar{Timestamp: 1000, Close: 10}, live.Bar{Timestamp: 2000, Close: 11})
 	srv, hub := newLiveTestServer(t, fetch, time.Hour)
 
-	_, reader, cancel := openStream(t, srv, "instruments=gotdx:stock:1:600519,gotdx:stock:0:000001&period=daily")
+	_, reader, cancel := openStream(t, srv, "instruments=gotdx:stock:1:600519,gotdx:stock:0:000001&period=D")
 	reader.nextData(t) // hello
 	seen := map[string]bool{}
 	for len(seen) < 2 {

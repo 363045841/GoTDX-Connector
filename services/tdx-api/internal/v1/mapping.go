@@ -17,14 +17,14 @@ const v1SourceID = "gotdx"
 
 // v1KLinePeriods 支持暴露的标准 K 线周期，与前端 KLinePeriod 对齐。
 var v1KLinePeriods = []string{
-	"1min", "5min", "15min", "30min", "60min",
-	"daily", "weekly", "monthly", "quarterly", "yearly",
+	"1", "5", "15", "30", "60",
+	"D", "W", "M", "3M", "12M",
 }
 
 // v1PeriodToCategory 标准周期到 gotdx K 线 category 的映射。
 var v1PeriodToCategory = map[string]uint16{
-	"1min": 8, "5min": 0, "15min": 1, "30min": 2, "60min": 3,
-	"daily": 4, "weekly": 5, "monthly": 6, "quarterly": 10, "yearly": 11,
+	"1": 8, "5": 0, "15": 1, "30": 2, "60": 3,
+	"D": 4, "W": 5, "M": 6, "3M": 10, "12M": 11,
 }
 
 // v1AdjustToUint 标准复权方式到 gotdx adjust 参数的映射。
