@@ -17,14 +17,14 @@ const v1SourceID = "gotdx"
 
 // v1KLinePeriods 支持暴露的标准 K 线周期，与前端 KLinePeriod 对齐。
 var v1KLinePeriods = []string{
-	"1min", "5min", "15min", "30min", "60min",
-	"daily", "weekly", "monthly", "quarterly", "yearly",
+	"1", "5", "15", "30", "60",
+	"D", "W", "M", "3M", "12M",
 }
 
 // v1PeriodToCategory 标准周期到 gotdx K 线 category 的映射。
 var v1PeriodToCategory = map[string]uint16{
-	"1min": 8, "5min": 0, "15min": 1, "30min": 2, "60min": 3,
-	"daily": 4, "weekly": 5, "monthly": 6, "quarterly": 10, "yearly": 11,
+	"1": 8, "5": 0, "15": 1, "30": 2, "60": 3,
+	"D": 4, "W": 5, "M": 6, "3M": 10, "12M": 11,
 }
 
 // v1AdjustToUint 标准复权方式到 gotdx adjust 参数的映射。
@@ -66,6 +66,7 @@ type v1SourceCapabilities struct {
 	TradingCalendar bool                        `json:"tradingCalendar"`
 	InstrumentTypes []string                    `json:"instrumentTypes"`
 	Bars            *v1BarCapability            `json:"bars,omitempty"`
+	Aggregations    []string                    `json:"aggregations"`
 	TimeShare       *bool                       `json:"timeShare,omitempty"`
 	TimeShareRange  *v1TimeShareRangeCapability `json:"timeShareRange,omitempty"`
 	Depth           *bool                       `json:"depth,omitempty"`
@@ -89,6 +90,7 @@ func v1SourceCapabilitiesFor() v1SourceCapabilities {
 			Adjustments:       []string{"qfq", "hfq", "none"},
 			MaxBarsPerRequest: v1MaxBarsPerRequest,
 		},
+		Aggregations:   []string{"original"},
 		TimeShare:      &timeShare,
 		TimeShareRange: &v1TimeShareRangeCapability{MaxTradingDays: v1MaxTimeShareRangeDays},
 		Depth:          &depth,
@@ -96,6 +98,68 @@ func v1SourceCapabilitiesFor() v1SourceCapabilities {
 			To: now,
 		},
 		LiveBars: true,
+	}
+}
+
+// v1MarketModel 一个市场的完整声明；日界、口径、页上限同源。
+type v1MarketModel struct {
+	ID                    string           `json:"id"`
+	TimeZone              string           `json:"timeZone"`
+	DayBoundary           v1DayBoundary    `json:"dayBoundary"`
+	Sessions              []v1SessionRange `json:"sessions"`
+	SlotMinutes           int              `json:"slotMinutes"`
+	DefaultAggregation    string           `json:"defaultAggregation"`
+	SupportedAggregations []string         `json:"supportedAggregations"`
+	PageLimit             int              `json:"pageLimit"`
+	TradingDays           []int            `json:"tradingDays"`
+}
+
+// v1DayBoundary 交易日换日时刻。
+type v1DayBoundary struct {
+	Time string `json:"time"`
+	Zone string `json:"zone"`
+}
+
+// v1SessionRange 常规交易时段，市场当地分钟数。
+type v1SessionRange struct {
+	Open  int `json:"open"`
+	Close int `json:"close"`
+}
+
+// v1MarketModels 返回 GoTDX 支持的 A 股/港股/美股市场模型。
+func v1MarketModels() []v1MarketModel {
+	weekdays := []int{1, 2, 3, 4, 5}
+	return []v1MarketModel{
+		{
+			ID: "CN", TimeZone: "Asia/Shanghai",
+			DayBoundary:           v1DayBoundary{Time: "00:00", Zone: "Asia/Shanghai"},
+			Sessions:              []v1SessionRange{{Open: 570, Close: 690}, {Open: 780, Close: 900}},
+			SlotMinutes:           1,
+			DefaultAggregation:    "original",
+			SupportedAggregations: []string{"original"},
+			PageLimit:             v1MaxBarsPerRequest,
+			TradingDays:           weekdays,
+		},
+		{
+			ID: "HK", TimeZone: "Asia/Hong_Kong",
+			DayBoundary:           v1DayBoundary{Time: "00:00", Zone: "Asia/Hong_Kong"},
+			Sessions:              []v1SessionRange{{Open: 570, Close: 720}, {Open: 780, Close: 960}},
+			SlotMinutes:           1,
+			DefaultAggregation:    "original",
+			SupportedAggregations: []string{"original"},
+			PageLimit:             v1MaxBarsPerRequest,
+			TradingDays:           weekdays,
+		},
+		{
+			ID: "US", TimeZone: "America/New_York",
+			DayBoundary:           v1DayBoundary{Time: "00:00", Zone: "America/New_York"},
+			Sessions:              []v1SessionRange{{Open: 570, Close: 960}},
+			SlotMinutes:           1,
+			DefaultAggregation:    "original",
+			SupportedAggregations: []string{"original"},
+			PageLimit:             v1MaxBarsPerRequest,
+			TradingDays:           weekdays,
+		},
 	}
 }
 
@@ -139,7 +203,7 @@ type v1InstrumentDescriptor struct {
 	Name           string                   `json:"name"`
 	InstrumentType string                   `json:"instrumentType"`
 	Exchange       string                   `json:"exchange"`
-	SessionID      string                   `json:"sessionId,omitempty"`
+	SessionID      string                   `json:"marketModelId,omitempty"`
 	Currency       string                   `json:"currency,omitempty"`
 	ProviderRef    map[string]any           `json:"providerRef,omitempty"`
 	Capabilities   v1InstrumentCapabilities `json:"capabilities"`
@@ -165,8 +229,8 @@ func v1ExchangeToTimezone(exchange string) string {
 	}
 }
 
-// v1ExchangeToSession 由交易所缩写映射前端 MarketSessionRegistry 的会话标识。
-func v1ExchangeToSession(exchange string) string {
+// v1ExchangeToMarketModel 由交易所缩写映射前端 MarketSessionRegistry 的市场模型标识。
+func v1ExchangeToMarketModel(exchange string) string {
 	switch strings.ToUpper(strings.TrimSpace(exchange)) {
 	case "HK":
 		return "HK"
@@ -231,7 +295,7 @@ func toV1Instrument(item directory.Item) v1InstrumentDescriptor {
 		Name:           item.Description,
 		InstrumentType: instrumentType,
 		Exchange:       item.Exchange,
-		SessionID:      v1ExchangeToSession(item.Exchange),
+		SessionID:      v1ExchangeToMarketModel(item.Exchange),
 		Currency:       v1ExchangeToCurrency(item.Exchange),
 		ProviderRef:    item.Routing.ProviderRef(),
 		Capabilities:   caps,

@@ -15,7 +15,7 @@ import (
 )
 
 // quotePeriod 报价订阅的序列周期；与图表日线流共用同一个 Hub 轮询器。
-const quotePeriod = "daily"
+const quotePeriod = "D"
 
 // quoteBarLimit 只保留尾部窗口：两根用于计算，多留一根给收线后的修订。
 const quoteBarLimit = 3
