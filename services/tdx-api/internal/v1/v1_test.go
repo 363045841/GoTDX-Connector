@@ -58,11 +58,11 @@ func v1Request(router http.Handler, method, path, body string) *httptest.Respons
 // 验证探测心跳成功且全域就绪时返回在线，并携带源级能力声明。
 func TestV1ProbeOnline(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	router.GET("/api/v1/market-data/sources/gotdx/probe", handleV1ProbeWithDeps(
+	router.GET("/api/v2/market-data/sources/gotdx/probe", handleV1ProbeWithDeps(
 		func() client.Status { return client.Status{Ready: true} },
 		func() error { return nil },
 	))
-	resp := v1Request(router, http.MethodGet, "/api/v1/market-data/sources/gotdx/probe", "")
+	resp := v1Request(router, http.MethodGet, "/api/v2/market-data/sources/gotdx/probe", "")
 
 	var body struct {
 		Data struct {
@@ -124,11 +124,11 @@ func TestV1BarsCapabilityDeclaresRequestLimit(t *testing.T) {
 // 验证探测声明历史覆盖上界（historyCoverage.to），供前端流转筛选候选源。
 func TestV1ProbeDeclaresHistoryCoverage(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	router.GET("/api/v1/market-data/sources/gotdx/probe", handleV1ProbeWithDeps(
+	router.GET("/api/v2/market-data/sources/gotdx/probe", handleV1ProbeWithDeps(
 		func() client.Status { return client.Status{Ready: true} },
 		func() error { return nil },
 	))
-	resp := v1Request(router, http.MethodGet, "/api/v1/market-data/sources/gotdx/probe", "")
+	resp := v1Request(router, http.MethodGet, "/api/v2/market-data/sources/gotdx/probe", "")
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"historyCoverage"`)) {
 		t.Fatalf("response = %s, want historyCoverage", resp.Body.String())
@@ -138,11 +138,11 @@ func TestV1ProbeDeclaresHistoryCoverage(t *testing.T) {
 // 验证心跳成功但全域未就绪时返回降级。
 func TestV1ProbeDegraded(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: false} })
-	router.GET("/api/v1/market-data/sources/gotdx/probe", handleV1ProbeWithDeps(
+	router.GET("/api/v2/market-data/sources/gotdx/probe", handleV1ProbeWithDeps(
 		func() client.Status { return client.Status{Ready: false} },
 		func() error { return nil },
 	))
-	resp := v1Request(router, http.MethodGet, "/api/v1/market-data/sources/gotdx/probe", "")
+	resp := v1Request(router, http.MethodGet, "/api/v2/market-data/sources/gotdx/probe", "")
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"status":"degraded"`)) {
 		t.Fatalf("response = %s, want degraded", resp.Body.String())
@@ -152,11 +152,11 @@ func TestV1ProbeDegraded(t *testing.T) {
 // 验证心跳失败时返回离线并携带错误消息。
 func TestV1ProbeOffline(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	router.GET("/api/v1/market-data/sources/gotdx/probe", handleV1ProbeWithDeps(
+	router.GET("/api/v2/market-data/sources/gotdx/probe", handleV1ProbeWithDeps(
 		func() client.Status { return client.Status{Ready: true} },
 		func() error { return &errV1ProbeDown{} },
 	))
-	resp := v1Request(router, http.MethodGet, "/api/v1/market-data/sources/gotdx/probe", "")
+	resp := v1Request(router, http.MethodGet, "/api/v2/market-data/sources/gotdx/probe", "")
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"status":"offline"`)) {
 		t.Fatalf("response = %s, want offline", resp.Body.String())
@@ -175,7 +175,7 @@ type v1SearchItem struct {
 	Name           string         `json:"name"`
 	InstrumentType string         `json:"instrumentType"`
 	Exchange       string         `json:"exchange"`
-	SessionID      string         `json:"sessionId"`
+	MarketModelID  string         `json:"marketModelId"`
 	ProviderRef    map[string]any `json:"providerRef"`
 	Capabilities   struct {
 		Bars struct {
@@ -197,7 +197,7 @@ func TestV1SearchMapsInstruments(t *testing.T) {
 	cache := directory.NewCache(loader, nil, 24*time.Hour)
 	router := newV1TestRouter(cache, func() client.Status { return client.Status{Ready: true} })
 
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/instruments/search",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/instruments/search",
 		`{"sourceId":"gotdx","keyword":"000001","limit":10}`)
 
 	var body struct {
@@ -224,7 +224,7 @@ func TestV1SearchMapsInstruments(t *testing.T) {
 	if stock == nil || index == nil {
 		t.Fatalf("items = %#v, want gotdx:stock:0:000001 and gotdx:index:1:000001", body.Data.Items)
 	}
-	if stock.InstrumentType != "stock" || stock.SessionID != "CN" || stock.Exchange != "SZ" {
+	if stock.InstrumentType != "stock" || stock.MarketModelID != "CN" || stock.Exchange != "SZ" {
 		t.Fatalf("stock = %#v, want stock CN SZ", stock)
 	}
 	if index.InstrumentType != "index" || index.Exchange != "SH" {
@@ -244,7 +244,7 @@ func TestV1SearchMapsInstruments(t *testing.T) {
 // 验证 instrumentId 与 providerRef 路由互相矛盾时拒绝请求，不回落到任意一方。
 func TestV1BarsRejectsRoutingMismatch(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:index:0:000001","symbol":"000001","exchange":"SH","providerRef":{"market":1,"kind":"index"}},"period":"D","adjustment":"none","limit":1}`)
 	if resp.Code != http.StatusBadRequest || !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
 		t.Fatalf("response = %d %s, want 400 INVALID_REQUEST", resp.Code, resp.Body.String())
@@ -254,7 +254,7 @@ func TestV1BarsRejectsRoutingMismatch(t *testing.T) {
 // 验证搜索空关键字返回 INVALID_REQUEST 错误 envelope。
 func TestV1SearchRejectsEmptyKeyword(t *testing.T) {
 	router := newV1TestRouter(directory.NewCache(&fakeDirectoryLoader{}, nil, 24*time.Hour), func() client.Status { return client.Status{Ready: true} })
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/instruments/search",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/instruments/search",
 		`{"sourceId":"gotdx","keyword":"","limit":10}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
@@ -278,7 +278,7 @@ func TestV1BarsStock(t *testing.T) {
 	}}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"qfq","limit":1}`)
 
 	var body struct {
@@ -332,7 +332,7 @@ func TestV1BarsStockBeforeCursor(t *testing.T) {
 	}}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"none","limit":2,"beforeTimestamp":`+strconv.FormatInt(cursor.UnixMilli(), 10)+`}`)
 
 	var body struct {
@@ -366,7 +366,7 @@ func TestV1BarsIndex(t *testing.T) {
 	}}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:index:1:000001","symbol":"000001","exchange":"SH","providerRef":{"market":1,"kind":"index"}},"period":"D","adjustment":"none","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"close":3505`)) {
@@ -390,7 +390,7 @@ func TestV1BarsEx(t *testing.T) {
 	}}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:ex:31:HSI","symbol":"HSI","exchange":"HK","providerRef":{"category":31,"kind":"ex"}},"period":"D","adjustment":"none","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"close":18050`)) {
@@ -404,7 +404,7 @@ func TestV1BarsEx(t *testing.T) {
 // 验证股票 K 线缺少 providerRef.market 时返回 INVALID_REQUEST。
 func TestV1BarsRejectsMissingMarket(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"kind":"stock"}},"period":"D","adjustment":"none","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
@@ -415,7 +415,7 @@ func TestV1BarsRejectsMissingMarket(t *testing.T) {
 // 验证请求未声明周期的周期时返回 UNSUPPORTED_CAPABILITY，而非静默回退到日线。
 func TestV1BarsRejectsUnknownPeriod(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"period":"2min","adjustment":"none","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"UNSUPPORTED_CAPABILITY"`)) {
@@ -430,7 +430,7 @@ func TestV1BarsNoDataReturnsInstrumentNotFound(t *testing.T) {
 	}}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"none","limit":1}`)
 
 	if resp.Code != http.StatusNotFound {
@@ -448,7 +448,7 @@ func TestV1BarsCursorExhaustedReturnsSuccess(t *testing.T) {
 	}}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"none","limit":1,"beforeTimestamp":1}`)
 
 	if resp.Code != http.StatusOK {
@@ -462,7 +462,7 @@ func TestV1BarsCursorExhaustedReturnsSuccess(t *testing.T) {
 // 验证扩展行情请求不支持的复权方式时返回 UNSUPPORTED_CAPABILITY。
 func TestV1BarsRejectsUnsupportedAdjustment(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:ex:31:HSI","symbol":"HSI","exchange":"HK","providerRef":{"category":31,"kind":"ex"}},"period":"D","adjustment":"qfq","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"UNSUPPORTED_CAPABILITY"`)) {
@@ -474,7 +474,7 @@ func TestV1BarsRejectsUnsupportedAdjustment(t *testing.T) {
 func TestV1BarsRejectsInvalidLimit(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	for _, limit := range []string{"", `,"limit":0`, `,"limit":799`} {
-		resp := v1Request(router, http.MethodPost, "/api/v1/market-data/bars",
+		resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 			`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"none"`+limit+`}`)
 		if resp.Code != http.StatusBadRequest || !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
 			t.Fatalf("limit suffix %q response = %d %s, want INVALID_REQUEST", limit, resp.Code, resp.Body.String())
@@ -498,7 +498,7 @@ func TestV1TimeShareStock(t *testing.T) {
 	}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/timeshare",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"tradingDate":"2026-07-24"}`)
 
 	var body struct {
@@ -556,7 +556,7 @@ func TestV1TimeShareRangeStock(t *testing.T) {
 	}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/timeshare/range",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare/range",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"endTradingDate":"2026-07-26","days":2}`)
 
 	var body struct {
@@ -590,7 +590,7 @@ func TestV1TimeShareRangeStock(t *testing.T) {
 func TestV1TimeShareRangeRejectsInvalidDays(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	for _, days := range []int{0, v1MaxTimeShareRangeDays + 1} {
-		resp := v1Request(router, http.MethodPost, "/api/v1/market-data/timeshare/range",
+		resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare/range",
 			`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","symbol":"600519","exchange":"SH","providerRef":{"market":1,"kind":"stock"}},"endTradingDate":"2026-07-24","days":`+strconv.Itoa(days)+`}`)
 		if resp.Code != http.StatusBadRequest || !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
 			t.Fatalf("days %d response = %d %s, want INVALID_REQUEST", days, resp.Code, resp.Body.String())
@@ -611,7 +611,7 @@ func TestV1TimeShareEx(t *testing.T) {
 	}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/timeshare",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:ex:31:HSI","symbol":"HSI","exchange":"HK","providerRef":{"category":31,"kind":"ex"}},"tradingDate":"2026-07-24"}`)
 
 	var body struct {
@@ -640,7 +640,7 @@ func TestV1TimeShareExNoData(t *testing.T) {
 	}}
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
-	resp := v1Request(router, http.MethodPost, "/api/v1/market-data/timeshare",
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:ex:31:HSI","symbol":"HSI","exchange":"HK","providerRef":{"category":31,"kind":"ex"}},"tradingDate":"2026-07-24"}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INSTRUMENT_NOT_FOUND"`)) {

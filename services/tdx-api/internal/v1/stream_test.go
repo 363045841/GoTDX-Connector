@@ -193,8 +193,8 @@ func newLiveTestServer(t *testing.T, fetch *liveFakeFetch, heartbeat time.Durati
 		session:   func(time.Time, []live.Bar) (bool, string) { return true, "" },
 		heartbeat: heartbeat,
 	}
-	router.GET("/api/v1/market-data/sources/:sourceId/stream", handleV1StreamWithDeps(deps))
-	router.GET("/api/v1/market-data/sources/:sourceId/quotes", handleV1QuotesWithDeps(deps))
+	router.GET("/api/v2/market-data/sources/:sourceId/stream", handleV1StreamWithDeps(deps))
+	router.GET("/api/v2/market-data/sources/:sourceId/quotes", handleV1QuotesWithDeps(deps))
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 	return srv, hub
@@ -243,7 +243,7 @@ func (s sseReader) nextData(t *testing.T) map[string]any {
 func openStream(t *testing.T, srv *httptest.Server, query string) (*http.Response, sseReader, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/market-data/sources/gotdx/stream?"+query, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v2/market-data/sources/gotdx/stream?"+query, nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		cancel()
@@ -275,7 +275,7 @@ func TestV1StreamEndToEnd(t *testing.T) {
 	fetch.set(live.Bar{Timestamp: 1000, Close: 10}, live.Bar{Timestamp: 2000, Close: 11}, live.Bar{Timestamp: 3000, Close: 12})
 	srv, hub := newLiveTestServer(t, fetch, 30*time.Millisecond)
 
-	resp, reader, cancel := openStream(t, srv, "instruments=gotdx:stock:1:600519&period=5&barAggregation=original")
+	resp, reader, cancel := openStream(t, srv, "instruments=gotdx:stock:1:600519&period=5&aggregation=original")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -362,7 +362,7 @@ func TestV1StreamRejectsBadRequests(t *testing.T) {
 		{"instruments=gotdx:index:1:000001&period=5&adjustment=qfq", http.StatusBadRequest, v1CodeUnsupportedCapability},
 	}
 	for _, tc := range cases {
-		resp, err := http.Get(srv.URL + "/api/v1/market-data/sources/gotdx/stream?" + tc.query)
+		resp, err := http.Get(srv.URL + "/api/v2/market-data/sources/gotdx/stream?" + tc.query)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -373,7 +373,7 @@ func TestV1StreamRejectsBadRequests(t *testing.T) {
 			t.Fatalf("%s → %d %s, want %d containing %s", tc.query, resp.StatusCode, body.String(), tc.code, tc.want)
 		}
 	}
-	resp, _ := http.Get(srv.URL + "/api/v1/market-data/sources/other/stream?instruments=gotdx:stock:1:600519&period=5")
+	resp, _ := http.Get(srv.URL + "/api/v2/market-data/sources/other/stream?instruments=gotdx:stock:1:600519&period=5")
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown source status = %d, want 404", resp.StatusCode)
@@ -467,7 +467,7 @@ func TestV1CapabilitiesDeclareLiveBars(t *testing.T) {
 	if !strings.Contains(probe.Body.String(), `"liveBars":true`) {
 		t.Fatalf("probe = %s, want liveBars true", probe.Body.String())
 	}
-	search := v1Request(router, http.MethodPost, "/api/v1/market-data/instruments/search", `{"sourceId":"gotdx","keyword":"600519"}`)
+	search := v1Request(router, http.MethodPost, "/api/v2/market-data/instruments/search", `{"sourceId":"gotdx","keyword":"600519"}`)
 	if !strings.Contains(search.Body.String(), `"liveBars":true`) {
 		t.Fatalf("search = %s, want instrument liveBars true", search.Body.String())
 	}
@@ -480,7 +480,7 @@ func TestV1CapabilitiesDeclareLiveBars(t *testing.T) {
 func openQuotes(t *testing.T, srv *httptest.Server, query string) (sseReader, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/market-data/sources/gotdx/quotes?"+query, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v2/market-data/sources/gotdx/quotes?"+query, nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		cancel()

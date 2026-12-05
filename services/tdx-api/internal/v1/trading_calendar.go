@@ -26,7 +26,7 @@ type v1TradingCalendarRequest struct {
 	Instrument      v1InstrumentReference `json:"instrument"`
 	Period          string                `json:"period"`
 	Adjustment      string                `json:"adjustment"`
-	BarAggregation  string                `json:"barAggregation"`
+	Aggregation     string                `json:"aggregation"`
 	AnchorTimestamp int64                 `json:"anchorTimestamp"`
 	Count           int                   `json:"count"`
 }
@@ -100,7 +100,7 @@ func handleV1TradingCalendar(c *gin.Context) {
 	kind, _ := req.Instrument.ProviderRef["kind"].(string)
 	venue, ok := futuresCalendarExchange(req.Instrument.Exchange, req.Instrument.Symbol)
 	if kind != string(instrument.Ex) || !ok ||
-		req.Period != "D" || req.Adjustment != "none" || req.BarAggregation != "original" {
+		req.Period != "D" || req.Adjustment != "none" || req.Aggregation != "original" {
 		writeV1Error(c, http.StatusUnprocessableEntity, v1CodeUnsupportedCapability, "trading calendar unavailable for this series")
 		return
 	}

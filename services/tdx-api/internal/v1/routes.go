@@ -91,11 +91,13 @@ func requestID(c *gin.Context) string {
 
 // v1SourceProbe 数据源探测结果，与前端 V1SourceProbe 对齐。
 type v1SourceProbe struct {
-	Status       string                `json:"status"`
-	CheckedAt    int64                 `json:"checkedAt"`
-	LatencyMs    int64                 `json:"latencyMs,omitempty"`
-	Message      string                `json:"message,omitempty"`
-	Capabilities *v1SourceCapabilities `json:"capabilities,omitempty"`
+	ProtocolVersion string                `json:"protocolVersion"`
+	Status          string                `json:"status"`
+	CheckedAt       int64                 `json:"checkedAt"`
+	LatencyMs       int64                 `json:"latencyMs,omitempty"`
+	Message         string                `json:"message,omitempty"`
+	MarketModels    []v1MarketModel       `json:"marketModels"`
+	Capabilities    *v1SourceCapabilities `json:"capabilities,omitempty"`
 }
 
 // v1InstrumentSearchRequest 品种目录搜索请求。
@@ -134,7 +136,7 @@ func WriteInternalError(c *gin.Context) {
 
 // RegisterRoutes 注册 V1 行情协议路由。
 func RegisterRoutes(r *gin.Engine, deps Deps) {
-	group := r.Group("/api/v1/market-data")
+	group := r.Group("/api/v2/market-data")
 	{
 		group.GET("/sources/:sourceId/probe", handleV1Probe(deps.Status, deps.Probe))
 		group.GET("/sources/:sourceId/stream", handleV1Stream(deps.Hub, deps.Cache, deps.Fetch))
@@ -165,6 +167,7 @@ func handleV1ProbeWithDeps(status func() client.Status, heartbeat v1HeartbeatPro
 		caps := v1SourceCapabilitiesFor()
 		if err != nil {
 			writeV1Data(c, http.StatusOK, v1SourceProbe{
+				ProtocolVersion: "2", MarketModels: v1MarketModels(),
 				Status: "offline", CheckedAt: checkedAt, LatencyMs: latency, Message: err.Error(),
 				Capabilities: &caps,
 			})
@@ -176,6 +179,7 @@ func handleV1ProbeWithDeps(status func() client.Status, heartbeat v1HeartbeatPro
 			resultStatus = "degraded"
 		}
 		writeV1Data(c, http.StatusOK, v1SourceProbe{
+			ProtocolVersion: "2", MarketModels: v1MarketModels(),
 			Status: resultStatus, CheckedAt: checkedAt, LatencyMs: latency, Capabilities: &caps,
 		})
 	}
