@@ -1,4 +1,4 @@
-// 验证 V1 交易日历直接读取连接器内置的 gotdx 日历，并限制能力范围。
+// 本包验证 V1 交易日历接口：从连接器自有 gotdx 交易日历数据库读取已确定的期货日线槽位。
 package v1
 
 import (
@@ -9,9 +9,10 @@ import (
 	"time"
 
 	"KlineChartQuantGo/services/tdx-api/internal/client"
+	"KlineChartQuantGo/services/tdx-api/internal/protocol"
 )
 
-// TestTradingCalendarHoliday 验证春节休市由数据库处理而非工作日推导。
+// TestTradingCalendarHoliday 验证节假日数据库处理和节非交易日的跳过。
 func TestTradingCalendarHoliday(t *testing.T) {
 	zone, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
@@ -19,9 +20,17 @@ func TestTradingCalendarHoliday(t *testing.T) {
 	}
 	anchor := time.Date(2026, 2, 13, 15, 0, 0, 0, zone).UnixMilli()
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	body, err := json.Marshal(v1TradingCalendarRequest{
-		SourceID: "gotdx", Instrument: v1InstrumentReference{Symbol: "rb2610", Exchange: "FUTURES", ProviderRef: map[string]any{"kind": "ex"}},
-		Period: "D", Adjustment: "none", Aggregation: "original", AnchorTimestamp: anchor, Count: 2,
+	body, err := json.Marshal(protocol.TradingCalendarRequest{
+		SourceId: "gotdx",
+		Instrument: protocol.InstrumentReference{
+			Id:          "gotdx:ex:47:rb2610",
+			ProviderRef: protocol.ProviderRef{"kind": "ex", "category": float64(47)},
+		},
+		Period:          protocol.KLinePeriodD,
+		Adjustment:      protocol.KLineAdjustmentNone,
+		Aggregation:     protocol.BarAggregationOriginal,
+		AnchorTimestamp: int(anchor),
+		Count:           2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -31,26 +40,26 @@ func TestTradingCalendarHoliday(t *testing.T) {
 		t.Fatalf("response %d: %s", resp.Code, resp.Body.String())
 	}
 	var result struct {
-		Data v1TradingCalendarResult `json:"data"`
+		Data protocol.TradingCalendarData `json:"data"`
 	}
 	if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Data.FutureTimestamps) != 2 || result.Data.FutureTimestamps[0] != time.Date(2026, 2, 24, 15, 0, 0, 0, zone).UnixMilli() {
+	if len(result.Data.FutureTimestamps) != 2 || result.Data.FutureTimestamps[0] != int(time.Date(2026, 2, 24, 15, 0, 0, 0, zone).UnixMilli()) {
 		t.Fatalf("unexpected calendar: %+v", result.Data)
 	}
 }
 
-// TestTradingCalendarRejectsUnsupportedSeries 验证没有真实日历覆盖的序列不能提供预测标签。
+// TestTradingCalendarRejectsUnsupportedSeries 验证没有真实日历的交易所不提供预测标签。
 func TestTradingCalendarRejectsUnsupportedSeries(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/trading-calendar", `{"sourceId":"gotdx","instrument":{"symbol":"600519","exchange":"SH","providerRef":{"kind":"stock"}},"period":"D","adjustment":"none","aggregation":"original","anchorTimestamp":1760000000000,"count":3}`)
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/trading-calendar", `{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"kind":"stock","market":1}},"period":"D","adjustment":"none","aggregation":"original","anchorTimestamp":1760000000000,"count":3}`)
 	if resp.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("unexpected response %d: %s", resp.Code, resp.Body.String())
 	}
 }
 
-// TestTradingCalendarCapabilities 验证品种能力只开放给数据库覆盖的期货合约。
+// TestTradingCalendarCapabilities 验证品种能力只扩展数据库覆盖的期货合约。
 func TestTradingCalendarCapabilities(t *testing.T) {
 	if _, ok := futuresCalendarExchange("FUTURES", "rb2610"); !ok {
 		t.Fatal("SHFE futures must be supported")
@@ -63,13 +72,13 @@ func TestTradingCalendarCapabilities(t *testing.T) {
 	}
 }
 
-// TestFuturesCalendarVenues 校验前缀表与注释一致：格式合法、逐个前缀可命中、互不串所。
+// TestFuturesCalendarVenues 验证前缀与注册一致：格式合法且无空前缀或重复前缀。
 func TestFuturesCalendarVenues(t *testing.T) {
 	wantVenues := map[string]bool{"SHFE": true, "INE": true, "DCE": true, "CZCE": true, "CFFEX": true}
 	seen := map[string]int{}
 	for _, entry := range futuresCalendarVenues {
 		if !wantVenues[entry.venue] {
-			t.Fatalf("unexpected venue %q; 数据库 exchange 列仅含 %v", entry.venue, wantVenues)
+			t.Fatalf("unexpected venue %q; 数据库 exchange 仅接受 %v", entry.venue, wantVenues)
 		}
 		if !strings.HasPrefix(entry.codes, " ") || !strings.HasSuffix(entry.codes, " ") {
 			t.Fatalf("%s codes must be space padded: %q", entry.venue, entry.codes)
@@ -90,17 +99,17 @@ func TestFuturesCalendarVenues(t *testing.T) {
 	}
 }
 
-// TestFuturesCalendarPrefixIsolation 验证短前缀不会误配其他交易所的更长品种代码。
+// TestFuturesCalendarPrefixIsolation 验证短前缀不会误吞更长商品代码。
 func TestFuturesCalendarPrefixIsolation(t *testing.T) {
 	cases := map[string]string{
-		"I2610":  "DCE",   // 铁矿石，不能命中 CFFEX 的 IC/IF/IH/IM
-		"IC2610": "CFFEX", // 沪深 300 股指
-		"L2610":  "DCE",   // 塑料，不能命中 INE 的 LU
-		"LU2610": "INE",   // 液化天然气
-		"P2610":  "DCE",   // 棕榈油，不能命中 CZCE 的 PF/PK/PM 或 DCE 自身的 PG/PP
-		"TA2610": "CZCE",  // PTA
-		"T2610":  "CFFEX", // 10 年期国债，不能命中 CZCE 的 TA
-		"2601":   "",      // 纯数字无品种前缀
+		"I2610":  "DCE",
+		"IC2610": "CFFEX",
+		"L2610":  "DCE",
+		"LU2610": "INE",
+		"P2610":  "DCE",
+		"TA2610": "CZCE",
+		"T2610":  "CFFEX",
+		"2601":   "",
 	}
 	for symbol, want := range cases {
 		venue, _ := futuresCalendarExchange("FUTURES", symbol)

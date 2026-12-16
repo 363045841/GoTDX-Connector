@@ -17,7 +17,7 @@ func recoveryMiddleware() gin.HandlerFunc {
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("[panic] request_id=%s %v\n%s", v1.RequestID(c), rec, debug.Stack())
-				if strings.HasPrefix(c.Request.URL.Path, "/api/v1/") {
+				if strings.HasPrefix(c.Request.URL.Path, "/api/v2/") {
 					v1.WriteInternalError(c)
 					return
 				}

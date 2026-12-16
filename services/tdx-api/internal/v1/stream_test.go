@@ -109,47 +109,39 @@ func TestEncodeLiveFrame(t *testing.T) {
 	}
 }
 
-// 验证品种解析的各条路径：instrumentId、symbol 即 ID、后缀、exchange 参数、目录唯一匹配、多义、未找到与扩展行情。
+// 验证实时流 query 只接受规范 instrumentId，并与目录路由一致性校验。
 func TestResolveLiveTarget(t *testing.T) {
 	cache := liveTestCache()
 	ok := []struct {
-		symbol, id, exchange string
-		want                 liveSeries
+		id   string
+		want liveSeries
 	}{
-		{"000001", "gotdx:index:1:000001", "", liveSeries{Routing: instrument.Routing{Kind: instrument.Index, Market: 1}, Code: "000001"}},
-		{"gotdx:stock:0:000001", "", "", liveSeries{Routing: instrument.Routing{Kind: instrument.Stock, Market: 0}, Code: "000001"}},
-		{"000001.SZ", "", "", liveSeries{Routing: instrument.Routing{Kind: instrument.Stock, Market: 0}, Code: "000001"}},
-		{"000001", "", "sh", liveSeries{Routing: instrument.Routing{Kind: instrument.Index, Market: 1}, Code: "000001"}},
-		{"600519", "", "", liveSeries{Routing: instrument.Routing{Kind: instrument.Stock, Market: 1}, Code: "600519"}},
+		{"gotdx:index:1:000001", liveSeries{Routing: instrument.Routing{Kind: instrument.Index, Market: 1}, Code: "000001"}},
+		{"gotdx:stock:0:000001", liveSeries{Routing: instrument.Routing{Kind: instrument.Stock, Market: 0}, Code: "000001"}},
+		{"gotdx:stock:1:600519", liveSeries{Routing: instrument.Routing{Kind: instrument.Stock, Market: 1}, Code: "600519"}},
 	}
 	for _, tc := range ok {
-		got, apiErr, _ := resolveLiveTarget(cache, tc.symbol, tc.id, tc.exchange)
+		got, apiErr, _ := resolveLiveTarget(cache, tc.id)
 		if apiErr != nil || got != tc.want {
-			t.Fatalf("resolve(%q,%q,%q) = %#v %#v, want %#v", tc.symbol, tc.id, tc.exchange, got, apiErr, tc.want)
+			t.Fatalf("resolve(%q) = %#v %#v, want %#v", tc.id, got, apiErr, tc.want)
 		}
 	}
 
-	// 指数 000001 只存在于 market 1；market 0 的组合必须在触达上游前拒绝。
-	_, apiErr, status := resolveLiveTarget(cache, "000001", "gotdx:index:0:000001", "")
-	if apiErr == nil || status != http.StatusBadRequest || apiErr.Code != v1CodeInvalidRequest {
+	// 指数 000001 只能位于 market 1；不匹配组合在触达上游前拒绝。
+	if _, apiErr, status := resolveLiveTarget(cache, "gotdx:index:0:000001"); apiErr == nil || status != http.StatusBadRequest || apiErr.Code != v1CodeInvalidRequest {
 		t.Fatalf("mismatched index id = %#v status=%d, want 400 INVALID_REQUEST", apiErr, status)
 	}
-
-	_, apiErr, status = resolveLiveTarget(cache, "000001", "", "")
-	if apiErr == nil || status != http.StatusBadRequest || apiErr.Details["candidates"] == nil {
-		t.Fatalf("ambiguous = %#v status=%d, want 400 with candidates", apiErr, status)
+	if _, apiErr, status := resolveLiveTarget(cache, "gotdx:stock:0:600519"); apiErr == nil || status != http.StatusBadRequest || apiErr.Code != v1CodeInvalidRequest {
+		t.Fatalf("directory mismatch = %#v status=%d, want 400 INVALID_REQUEST", apiErr, status)
 	}
-	if _, apiErr, status = resolveLiveTarget(cache, "999999", "", ""); apiErr == nil || status != http.StatusNotFound || apiErr.Code != v1CodeInstrumentNotFound {
-		t.Fatalf("missing = %#v status=%d, want 404 INSTRUMENT_NOT_FOUND", apiErr, status)
-	}
-	if _, apiErr, _ = resolveLiveTarget(cache, "IFL8", "gotdx:ex:47:IFL8", ""); apiErr == nil || apiErr.Code != v1CodeUnsupportedCapability {
+	if _, apiErr, _ := resolveLiveTarget(cache, "gotdx:ex:47:IFL8"); apiErr == nil || apiErr.Code != v1CodeUnsupportedCapability {
 		t.Fatalf("ex = %#v, want UNSUPPORTED_CAPABILITY", apiErr)
 	}
-	if _, apiErr, _ = resolveLiveTarget(cache, "", "", ""); apiErr == nil || apiErr.Code != v1CodeInvalidRequest {
+	if _, apiErr, _ := resolveLiveTarget(cache, ""); apiErr == nil || apiErr.Code != v1CodeInvalidRequest {
 		t.Fatalf("empty = %#v, want INVALID_REQUEST", apiErr)
 	}
-	if _, apiErr, status = resolveLiveTarget(nil, "600519", "", ""); apiErr == nil || status != http.StatusServiceUnavailable {
-		t.Fatalf("no directory = %#v status=%d, want 503", apiErr, status)
+	if _, apiErr, status := resolveLiveTarget(nil, "gotdx:stock:1:600519"); apiErr != nil || status != 0 {
+		t.Fatalf("nil cache valid id = %#v status=%d, want success", apiErr, status)
 	}
 }
 
@@ -413,7 +405,7 @@ func TestGotdxLiveFetchMapsLikeBars(t *testing.T) {
 		t.Fatalf("count=%d adjust=%d, want %d/0", gotCount, gotAdjust, liveFetchSize)
 	}
 	want := securityBarToV1KLine(bars[1])
-	if got[1].Timestamp != want.Timestamp || got[1].Close != 11 || *got[1].Volume != 50 || *got[1].Turnover != 550 || got[1].TradingDay != 20261009 {
+	if got[1].Timestamp != int64(want.Timestamp) || got[1].Close != 11 || *got[1].Volume != 50 || *got[1].Turnover != 550 || got[1].TradingDay != 20261009 {
 		t.Fatalf("bar = %#v, want bars-endpoint mapping ts=%d", got[1], want.Timestamp)
 	}
 
@@ -467,12 +459,13 @@ func TestV1CapabilitiesDeclareLiveBars(t *testing.T) {
 	if !strings.Contains(probe.Body.String(), `"liveBars":true`) {
 		t.Fatalf("probe = %s, want liveBars true", probe.Body.String())
 	}
-	search := v1Request(router, http.MethodPost, "/api/v2/market-data/instruments/search", `{"sourceId":"gotdx","keyword":"600519"}`)
-	if !strings.Contains(search.Body.String(), `"liveBars":true`) {
-		t.Fatalf("search = %s, want instrument liveBars true", search.Body.String())
+	search := v1Request(router, http.MethodPost, "/api/v2/market-data/instruments/search", `{"sourceId":"gotdx","keyword":"600519","limit":10}`)
+	if !strings.Contains(search.Body.String(), `"timeShare":true`) || !strings.Contains(search.Body.String(), `"tradingCalendar":false`) {
+		t.Fatalf("search = %s, want explicit instrument capabilities", search.Body.String())
 	}
-	if caps := v1InstrumentCapabilitiesFor(domain.KindEx); caps.LiveBars == nil || *caps.LiveBars {
-		t.Fatalf("ex caps = %#v, want explicit liveBars false", caps)
+	caps := v1InstrumentCapabilitiesFor(domain.KindEx)
+	if !caps.TimeShare || caps.TradingCalendar {
+		t.Fatalf("ex caps = %#v, want timeShare true tradingCalendar false", caps)
 	}
 }
 

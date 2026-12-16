@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"KlineChartQuantGo/services/tdx-api/internal/instrument"
+	"KlineChartQuantGo/services/tdx-api/internal/protocol"
 	"github.com/gin-gonic/gin"
 	_ "modernc.org/sqlite"
 )
@@ -20,21 +21,6 @@ import (
 var futuresCalendarDB []byte
 
 const maxCalendarSlots = 4096
-
-type v1TradingCalendarRequest struct {
-	SourceID        string                `json:"sourceId"`
-	Instrument      v1InstrumentReference `json:"instrument"`
-	Period          string                `json:"period"`
-	Adjustment      string                `json:"adjustment"`
-	Aggregation     string                `json:"aggregation"`
-	AnchorTimestamp int64                 `json:"anchorTimestamp"`
-	Count           int                   `json:"count"`
-}
-
-type v1TradingCalendarResult struct {
-	AnchorTimestamp  int64   `json:"anchorTimestamp"`
-	FutureTimestamps []int64 `json:"futureTimestamps"`
-}
 
 // futuresCalendarVenue 是日历数据库覆盖的一个期货交易所及其商品代码前缀表。
 type futuresCalendarVenue struct {
@@ -88,28 +74,38 @@ func futuresCalendarExchange(exchange, symbol string) (string, bool) {
 
 // handleV1TradingCalendar 验证周期与品种，并返回日历覆盖范围内的真实交易日。
 func handleV1TradingCalendar(c *gin.Context) {
-	var req v1TradingCalendarRequest
+	var req protocol.TradingCalendarRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		writeV1Error(c, http.StatusBadRequest, v1CodeInvalidRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	if req.SourceID != v1SourceID || req.Count < 1 || req.Count > maxCalendarSlots || req.AnchorTimestamp <= 0 || req.Instrument.Symbol == "" {
+	if req.SourceId != v1SourceID || req.Count > maxCalendarSlots || req.AnchorTimestamp <= 0 {
 		writeV1Error(c, http.StatusBadRequest, v1CodeInvalidRequest, "invalid source, anchor, count or instrument")
 		return
 	}
-	kind, _ := req.Instrument.ProviderRef["kind"].(string)
-	venue, ok := futuresCalendarExchange(req.Instrument.Exchange, req.Instrument.Symbol)
-	if kind != string(instrument.Ex) || !ok ||
-		req.Period != "D" || req.Adjustment != "none" || req.Aggregation != "original" {
+	resolved, apiErr, status := resolveInstrument(req.Instrument, nil)
+	if apiErr != nil {
+		writeV1APIError(c, apiErr, status)
+		return
+	}
+	venue, ok := futuresCalendarExchange("FUTURES", resolved.Symbol)
+	if resolved.Routing.Kind != instrument.Ex || !ok ||
+		req.Period != protocol.KLinePeriodD ||
+		req.Adjustment != protocol.KLineAdjustmentNone ||
+		req.Aggregation != protocol.BarAggregationOriginal {
 		writeV1Error(c, http.StatusUnprocessableEntity, v1CodeUnsupportedCapability, "trading calendar unavailable for this series")
 		return
 	}
-	result, err := futureTradingDates(venue, req.AnchorTimestamp, req.Count)
+	result, err := futureTradingDates(venue, int64(req.AnchorTimestamp), req.Count)
 	if err != nil {
 		writeV1Error(c, http.StatusBadGateway, v1CodeUpstreamUnavailable, err.Error())
 		return
 	}
-	writeV1Data(c, http.StatusOK, v1TradingCalendarResult{AnchorTimestamp: req.AnchorTimestamp, FutureTimestamps: result})
+	values := make([]int, 0, len(result))
+	for _, stamp := range result {
+		values = append(values, int(stamp))
+	}
+	writeV1Data(c, http.StatusOK, protocol.TradingCalendarData{FutureTimestamps: values})
 }
 
 // futureTradingDates 查询内置数据库；保持原 K 线在上海时区的时分秒，遇到日历末尾返回前缀。

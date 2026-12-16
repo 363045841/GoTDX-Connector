@@ -13,7 +13,7 @@ import (
 // TestPrivateNetworkAccessPreflight 验证 PNA 预检响应带允许头。
 func TestPrivateNetworkAccessPreflight(t *testing.T) {
 	router := NewRouter(v1.Deps{Status: func() client.Status { return client.Status{} }})
-	request := httptest.NewRequest(http.MethodOptions, "/api/v1/market-data/bars", nil)
+	request := httptest.NewRequest(http.MethodOptions, "/api/v2/market-data/bars", nil)
 	request.Header.Set("Origin", "https://363045841.github.io")
 	request.Header.Set("Access-Control-Request-Method", "POST")
 	request.Header.Set("Access-Control-Request-Private-Network", "true")

@@ -17,6 +17,7 @@ import (
 	"KlineChartQuantGo/services/tdx-api/internal/domain"
 	"KlineChartQuantGo/services/tdx-api/internal/instrument"
 	"KlineChartQuantGo/services/tdx-api/internal/live"
+	"KlineChartQuantGo/services/tdx-api/internal/protocol"
 	"github.com/bensema/gotdx/proto"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -96,7 +97,7 @@ func parseLiveInstruments(raw string) ([]string, *v1APIError) {
 func subscribeLiveTargets(deps liveStreamDeps, ids []string, period string, category uint16, adjustment string) ([]liveStreamTarget, *v1APIError, int) {
 	targets := make([]liveStreamTarget, 0, len(ids))
 	for _, instrumentID := range ids {
-		target, apiErr, status := resolveLiveTarget(deps.cache, "", instrumentID, "")
+		target, apiErr, status := resolveLiveTarget(deps.cache, instrumentID)
 		if apiErr != nil {
 			closeLiveTargets(targets)
 			return nil, apiErr, status
@@ -161,7 +162,13 @@ func pumpLiveStream(ctx context.Context, target liveStreamTarget, frames chan<- 
 
 // writeStreamError 输出建流前的 V1 错误 envelope（非 200，EventSource 不会重连）。
 func writeStreamError(c *gin.Context, status int, apiErr *v1APIError) {
-	c.JSON(status, v1ErrorEnvelope{Error: *apiErr, RequestID: uuid.NewString()})
+	c.JSON(status, protocol.ErrorEnvelope{
+		Error: protocol.ErrorBody{
+			Code:    protocol.ProtocolErrorCode(apiErr.Code),
+			Message: apiErr.Message,
+		},
+		RequestId: uuid.NewString(),
+	})
 }
 
 // handleV1Stream 创建生产用实时 K 线 SSE 处理器。
@@ -248,15 +255,22 @@ func handleV1StreamWithDeps(deps liveStreamDeps) gin.HandlerFunc {
 
 // writeHello 回显订阅身份与快照条数；这是连接级帧，不带品种身份。
 func writeHello(w io.Writer, seq *int64, instruments []string, period, adjustment string) error {
-	payload, err := json.Marshal(struct {
-		Type         string   `json:"type"`
-		Seq          int64    `json:"seq"`
-		Ts           int64    `json:"ts"`
-		Instruments  []string `json:"instruments"`
-		SnapshotSize int      `json:"snapshotSize"`
-		Period       string   `json:"period"`
-		Adjustment   string   `json:"adjustment"`
-	}{"hello", nextSeq(seq), time.Now().UnixMilli(), instruments, liveSnapshotSize, period, adjustment})
+	frame := protocol.HelloFrame{
+		Type:         protocol.HelloFrameTypeHello,
+		Seq:          int(nextSeq(seq)),
+		Ts:           int(time.Now().UnixMilli()),
+		Instruments:  instruments,
+		SnapshotSize: liveSnapshotSize,
+	}
+	if period != "" {
+		value := protocol.KLinePeriod(period)
+		frame.Period = &value
+	}
+	if adjustment != "" {
+		value := protocol.KLineAdjustment(adjustment)
+		frame.Adjustment = &value
+	}
+	payload, err := json.Marshal(frame)
 	if err != nil {
 		return err
 	}
@@ -266,11 +280,11 @@ func writeHello(w io.Writer, seq *int64, instruments []string, period, adjustmen
 
 // writePing 写连接级心跳帧；注释行无法被浏览器 JS 观察，不能用于存活判断。
 func writePing(w io.Writer, seq *int64) error {
-	payload, err := json.Marshal(struct {
-		Type string `json:"type"`
-		Seq  int64  `json:"seq"`
-		Ts   int64  `json:"ts"`
-	}{"ping", nextSeq(seq), time.Now().UnixMilli()})
+	payload, err := json.Marshal(protocol.PingFrame{
+		Type: protocol.PingFrameTypePing,
+		Seq:  int(nextSeq(seq)),
+		Ts:   int(time.Now().UnixMilli()),
+	})
 	if err != nil {
 		return err
 	}
@@ -299,56 +313,95 @@ func writeLiveFrame(w io.Writer, seq *int64, instrumentID string, ev live.Event)
 func encodeLiveFrame(instrumentID string, ev live.Event, seq int64) ([]byte, error) {
 	switch ev.Type {
 	case live.EventSnapshot:
-		bars := ev.Bars
-		if bars == nil {
-			bars = []live.Bar{}
+		bars := make([]protocol.StreamBar, 0, len(ev.Bars))
+		for _, bar := range ev.Bars {
+			bars = append(bars, streamBarFromLive(bar))
 		}
-		return json.Marshal(struct {
-			Type         live.EventType `json:"type"`
-			Seq          int64          `json:"seq"`
-			Ts           int64          `json:"ts"`
-			InstrumentID string         `json:"instrumentId"`
-			Bars         []live.Bar     `json:"bars"`
-		}{ev.Type, seq, time.Now().UnixMilli(), instrumentID, bars})
+		return json.Marshal(protocol.SnapshotFrame{
+			Type:         protocol.SnapshotFrameTypeSnapshot,
+			Seq:          int(seq),
+			Ts:           int(time.Now().UnixMilli()),
+			InstrumentId: instrumentID,
+			Bars:         bars,
+		})
 	case live.EventForming, live.EventClosed:
-		return json.Marshal(struct {
-			Type         live.EventType `json:"type"`
-			Seq          int64          `json:"seq"`
-			Ts           int64          `json:"ts"`
-			InstrumentID string         `json:"instrumentId"`
-			State        string         `json:"state"`
-			Bar          live.Bar       `json:"bar"`
-		}{"bar", seq, time.Now().UnixMilli(), instrumentID, string(ev.Type), ev.Bar})
+		state := protocol.BarFrameStateForming
+		if ev.Type == live.EventClosed {
+			state = protocol.BarFrameStateClosed
+		}
+		return json.Marshal(protocol.BarFrame{
+			Type:         protocol.BarFrameTypeBar,
+			Seq:          int(seq),
+			Ts:           int(time.Now().UnixMilli()),
+			InstrumentId: instrumentID,
+			State:        state,
+			Bar:          streamBarFromLive(ev.Bar),
+		})
 	case live.EventStatus:
-		return json.Marshal(struct {
-			Type         live.EventType `json:"type"`
-			Seq          int64          `json:"seq"`
-			Ts           int64          `json:"ts"`
-			InstrumentID string         `json:"instrumentId"`
-			Status       string         `json:"status"`
-			Detail       string         `json:"detail,omitempty"`
-		}{ev.Type, seq, time.Now().UnixMilli(), instrumentID, ev.Status, ev.Detail})
+		frame := protocol.StatusFrame{
+			Type:         protocol.StatusFrameTypeStatus,
+			Seq:          int(seq),
+			Ts:           int(time.Now().UnixMilli()),
+			InstrumentId: instrumentID,
+			Status:       protocol.StreamStatus(ev.Status),
+		}
+		if ev.Detail != "" {
+			detail := ev.Detail
+			frame.Detail = &detail
+		}
+		return json.Marshal(frame)
 	default:
 		return nil, fmt.Errorf("unknown live event type %q", ev.Type)
 	}
 }
 
+// streamBarFromLive 将领域 K 线映射为协议生成的 StreamBar。
+func streamBarFromLive(bar live.Bar) protocol.StreamBar {
+	return protocol.StreamBar{
+		Timestamp: int(bar.Timestamp),
+		Open:      bar.Open,
+		High:      bar.High,
+		Low:       bar.Low,
+		Close:     bar.Close,
+		Volume:    bar.Volume,
+		Turnover:  bar.Turnover,
+	}
+}
+
 // resolveLiveTarget 把请求解析为主市场品种；解析规则与 bars/timeshare 完全一致。
 // 返回的 HTTP 状态仅在 apiErr 非空时有意义。
-func resolveLiveTarget(cache *directory.Cache, symbol, instrumentID, exchange string) (liveSeries, *v1APIError, int) {
-	resolved, apiErr, status := resolveInstrument(v1InstrumentReference{
-		ID: instrumentID, Symbol: symbol, Exchange: exchange,
-	}, cache)
-	if apiErr != nil {
-		return liveSeries{}, apiErr, status
+func resolveLiveTarget(cache *directory.Cache, instrumentID string) (liveSeries, *v1APIError, int) {
+	routing, symbol, err := instrument.ParseID(strings.TrimSpace(instrumentID), v1SourceID)
+	if err != nil {
+		return liveSeries{}, invalidRequest(err), http.StatusBadRequest
 	}
-	if resolved.Routing.Kind == instrument.Ex {
+	if err := routing.Validate(symbol); err != nil {
+		return liveSeries{}, invalidRequest(err), http.StatusBadRequest
+	}
+	if routing.Kind == instrument.Ex {
 		return liveSeries{}, &v1APIError{
 			Code:    v1CodeUnsupportedCapability,
-			Message: "live bars are not supported for kind " + string(resolved.Routing.Kind),
+			Message: "live bars are not supported for kind " + string(routing.Kind),
 		}, http.StatusBadRequest
 	}
-	return liveSeries{Routing: resolved.Routing, Code: resolved.Symbol}, nil, 0
+	if cache != nil {
+		items, err := cache.Search(symbol, maxSearchLimit)
+		if err != nil {
+			return liveSeries{}, &v1APIError{Code: v1CodeUpstreamUnavailable, Message: err.Error()}, http.StatusServiceUnavailable
+		}
+		matched := false
+		for _, item := range items {
+			if item.Symbol == symbol && item.Routing == routing {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return liveSeries{}, invalidRequest(fmt.Errorf(
+				"instrumentId %q does not match directory routing", instrumentID)), http.StatusBadRequest
+		}
+	}
+	return liveSeries{Routing: routing, Code: symbol}, nil, 0
 }
 
 // gotdxLiveFetch 构造访问 gotdx 的尾部拉取函数；映射复用 bars 接口，保证时间戳与数值口径一致。
@@ -386,7 +439,7 @@ func gotdxLiveFetch(source domain.Fetcher) liveFetchBuilder {
 func securityBarToLiveBar(bar proto.SecurityBar) live.Bar {
 	item := securityBarToV1KLine(bar)
 	return live.Bar{
-		Timestamp:  item.Timestamp,
+		Timestamp:  int64(item.Timestamp),
 		Open:       item.Open,
 		High:       item.High,
 		Low:        item.Low,

@@ -11,6 +11,7 @@ import (
 	"KlineChartQuantGo/services/tdx-api/internal/directory"
 	"KlineChartQuantGo/services/tdx-api/internal/domain"
 	"KlineChartQuantGo/services/tdx-api/internal/live"
+	"KlineChartQuantGo/services/tdx-api/internal/protocol"
 	"github.com/gin-gonic/gin"
 )
 
@@ -81,26 +82,16 @@ func (p *quoteProjection) quote(instrumentID string, seq *int64) ([]byte, bool) 
 		return nil, false
 	}
 	p.emitted[instrumentID] = marker
-	payload, err := json.Marshal(struct {
-		Type         string `json:"type"`
-		Seq          int64  `json:"seq"`
-		Ts           int64  `json:"ts"`
-		InstrumentID string `json:"instrumentId"`
-		Quote        struct {
-			Last      float64 `json:"last"`
-			PrevClose float64 `json:"prevClose"`
-			Timestamp int64   `json:"timestamp"`
-		} `json:"quote"`
-	}{
-		Type:         "quote",
-		Seq:          nextSeq(seq),
-		Ts:           time.Now().UnixMilli(),
-		InstrumentID: instrumentID,
-		Quote: struct {
-			Last      float64 `json:"last"`
-			PrevClose float64 `json:"prevClose"`
-			Timestamp int64   `json:"timestamp"`
-		}{last.Close, previous.Close, last.Timestamp},
+	payload, err := json.Marshal(protocol.QuoteFrame{
+		Type:         protocol.QuoteFrameTypeQuote,
+		Seq:          int(nextSeq(seq)),
+		Ts:           int(time.Now().UnixMilli()),
+		InstrumentId: instrumentID,
+		Quote: protocol.StreamQuote{
+			Last:      last.Close,
+			PrevClose: previous.Close,
+			Timestamp: int(last.Timestamp),
+		},
 	})
 	if err != nil {
 		return nil, false

@@ -11,6 +11,7 @@ import (
 	"KlineChartQuantGo/services/tdx-api/internal/client"
 	"KlineChartQuantGo/services/tdx-api/internal/domain"
 	"KlineChartQuantGo/services/tdx-api/internal/instrument"
+	"KlineChartQuantGo/services/tdx-api/internal/protocol"
 	"github.com/gin-gonic/gin"
 )
 
@@ -31,48 +32,27 @@ func writeV1BarsError(c *gin.Context, err error) {
 	}
 }
 
-// v1BarRequest V1 K 线请求；beforeTimestamp 为可选 UTC Unix 毫秒排他游标。
-type v1BarRequest struct {
-	SourceID        string                `json:"sourceId"`
-	Instrument      v1InstrumentReference `json:"instrument"`
-	Period          string                `json:"period"`
-	Adjustment      string                `json:"adjustment"`
-	Limit           int                   `json:"limit"`
-	BeforeTimestamp *int64                `json:"beforeTimestamp,omitempty"`
-}
-
-// v1BarSeries V1 K 线序列。
-type v1BarSeries struct {
-	InstrumentID string        `json:"instrumentId"`
-	Period       string        `json:"period"`
-	Adjustment   string        `json:"adjustment"`
-	Timezone     string        `json:"timezone"`
-	VolumeUnit   string        `json:"volumeUnit,omitempty"`
-	Items        []v1KLineItem `json:"items"`
-	OlderData    string        `json:"olderData"`
-}
-
 // v1OlderData 返回可证明的历史状态；无法确认时保持 unknown，禁止前端自行推断。
-func v1OlderData(itemCount, limit int) string {
+func v1OlderData(itemCount, limit int) protocol.OlderDataStatus {
 	if itemCount < limit {
-		return "exhausted"
+		return protocol.OlderDataStatusExhausted
 	}
-	return "unknown"
+	return protocol.OlderDataStatusUnknown
 }
 
 // handleV1Bars 拉取指定品种、周期和 cursor 页的 K 线。
 func handleV1Bars(fetch domain.Fetcher) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req v1BarRequest
+		var req protocol.BarsRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			writeV1Error(c, http.StatusBadRequest, v1CodeInvalidRequest, "invalid JSON: "+err.Error())
 			return
 		}
-		if req.SourceID != "" && req.SourceID != v1SourceID {
-			writeV1Error(c, http.StatusNotFound, v1CodeInvalidRequest, "unknown sourceId "+req.SourceID)
+		if req.SourceId != v1SourceID {
+			writeV1Error(c, http.StatusNotFound, v1CodeInvalidRequest, "unknown sourceId "+req.SourceId)
 			return
 		}
-		if req.Limit < 1 || req.Limit > v1MaxBarsPerRequest {
+		if req.Limit > v1MaxBarsPerRequest {
 			writeV1Error(c, http.StatusBadRequest, v1CodeInvalidRequest,
 				fmt.Sprintf("limit must be between 1 and %d", v1MaxBarsPerRequest))
 			return
@@ -82,22 +62,26 @@ func handleV1Bars(fetch domain.Fetcher) gin.HandlerFunc {
 			writeV1APIError(c, apiErr, status)
 			return
 		}
-		category, ok := v1PeriodToCategory[req.Period]
+		category, ok := v1PeriodToCategory[string(req.Period)]
 		if !ok {
 			writeV1Error(c, http.StatusBadRequest, v1CodeUnsupportedCapability,
-				"period "+req.Period+" is not supported")
+				"period "+string(req.Period)+" is not supported")
 			return
 		}
-		if !v1AdjustmentSupported(string(resolved.Routing.Kind), req.Adjustment) {
+		if req.Aggregation != protocol.BarAggregationOriginal {
 			writeV1Error(c, http.StatusBadRequest, v1CodeUnsupportedCapability,
-				"adjustment "+req.Adjustment+" is not supported for kind "+string(resolved.Routing.Kind))
+				"aggregation "+string(req.Aggregation)+" is not supported")
 			return
 		}
-		timezone := v1ExchangeToTimezone(resolved.Exchange)
-		adjust := v1AdjustToUint[req.Adjustment]
+		if !v1AdjustmentSupported(string(resolved.Routing.Kind), string(req.Adjustment)) {
+			writeV1Error(c, http.StatusBadRequest, v1CodeUnsupportedCapability,
+				"adjustment "+string(req.Adjustment)+" is not supported for kind "+string(resolved.Routing.Kind))
+			return
+		}
+		adjust := v1AdjustToUint[string(req.Adjustment)]
 		var before *time.Time
 		if req.BeforeTimestamp != nil {
-			cursor := time.UnixMilli(*req.BeforeTimestamp).UTC()
+			cursor := time.UnixMilli(int64(*req.BeforeTimestamp)).UTC()
 			before = &cursor
 		}
 
@@ -110,7 +94,7 @@ func handleV1Bars(fetch domain.Fetcher) gin.HandlerFunc {
 		})
 		defer slowQuery.Stop()
 
-		items := make([]v1KLineItem, 0)
+		items := make([]protocol.Bar, 0)
 		switch resolved.Routing.Kind {
 		case instrument.Index:
 			bars, err := domain.IndexKLineBefore(fetch, category, resolved.Routing.Market, resolved.Symbol, req.Limit, before)
@@ -150,13 +134,9 @@ func handleV1Bars(fetch domain.Fetcher) gin.HandlerFunc {
 			}
 		}
 
-		writeV1Data(c, http.StatusOK, v1BarSeries{
-			InstrumentID: resolved.ID,
-			Period:       req.Period,
-			Adjustment:   req.Adjustment,
-			Timezone:     timezone,
-			Items:        items,
-			OlderData:    v1OlderData(len(items), req.Limit),
+		writeV1Data(c, http.StatusOK, protocol.BarsData{
+			Items:     items,
+			OlderData: v1OlderData(len(items), req.Limit),
 		})
 	}
 }

@@ -1,65 +1,82 @@
-// 本文件测试 V1 品种解析的唯一事实规则与拒绝行为。
+// 本文件验证协议生成的 InstrumentReference（id + providerRef）解析规则与冲突拒绝。
 package v1
 
 import (
 	"net/http"
 	"testing"
+
+	"KlineChartQuantGo/services/tdx-api/internal/protocol"
 )
 
-// 验证 providerRef、instrumentId、exchange 与目录之间的解析优先级和冲突拒绝。
+// TestResolveInstrumentRules 验证 id 与 providerRef 必须合法且路由一致。
 func TestResolveInstrumentRules(t *testing.T) {
 	cases := []struct {
 		name    string
-		ref     v1InstrumentReference
+		ref     protocol.InstrumentReference
 		wantID  string
 		wantErr bool
 	}{
 		{
-			name:   "providerRef 提供路由",
-			ref:    v1InstrumentReference{Symbol: "600519", ProviderRef: map[string]any{"kind": "stock", "market": uint8(1)}},
+			name: "stock id 与 providerRef 一致",
+			ref: protocol.InstrumentReference{
+				Id:          "gotdx:stock:1:600519",
+				ProviderRef: protocol.ProviderRef{"kind": "stock", "market": float64(1)},
+			},
 			wantID: "gotdx:stock:1:600519",
 		},
 		{
-			name:   "只有 instrumentId",
-			ref:    v1InstrumentReference{ID: "gotdx:index:1:000001"},
+			name: "index 未冲突",
+			ref: protocol.InstrumentReference{
+				Id:          "gotdx:index:1:000001",
+				ProviderRef: protocol.ProviderRef{"kind": "index", "market": float64(1)},
+			},
 			wantID: "gotdx:index:1:000001",
 		},
 		{
-			name: "instrumentId 与 providerRef 一致",
-			ref: v1InstrumentReference{ID: "gotdx:index:1:000001", Symbol: "000001",
-				ProviderRef: map[string]any{"kind": "index", "market": 1}},
-			wantID: "gotdx:index:1:000001",
-		},
-		{
-			name: "instrumentId 与 providerRef 冲突",
-			ref: v1InstrumentReference{ID: "gotdx:index:0:000001", Symbol: "000001",
-				ProviderRef: map[string]any{"kind": "index", "market": 1}},
+			name: "id 与 providerRef 冲突",
+			ref: protocol.InstrumentReference{
+				Id:          "gotdx:index:0:000001",
+				ProviderRef: protocol.ProviderRef{"kind": "index", "market": float64(1)},
+			},
 			wantErr: true,
 		},
 		{
-			name:   "exchange 推导路由",
-			ref:    v1InstrumentReference{Symbol: "000001", Exchange: "SH"},
-			wantID: "gotdx:index:1:000001",
-		},
-		{
-			name:   "代码后缀推导交易所",
-			ref:    v1InstrumentReference{Symbol: "000001.SZ"},
-			wantID: "gotdx:stock:0:000001",
-		},
-		{
-			name:    "指数落在错误市场",
-			ref:     v1InstrumentReference{ID: "gotdx:index:0:000001"},
+			name: "缺少 id",
+			ref: protocol.InstrumentReference{
+				ProviderRef: protocol.ProviderRef{"kind": "stock", "market": float64(1)},
+			},
 			wantErr: true,
 		},
 		{
-			name:    "providerRef 缺少 kind",
-			ref:     v1InstrumentReference{Symbol: "600519", ProviderRef: map[string]any{"market": 1}},
+			name: "缺少 providerRef",
+			ref: protocol.InstrumentReference{
+				Id:          "gotdx:stock:1:600519",
+				ProviderRef: protocol.ProviderRef{},
+			},
 			wantErr: true,
 		},
 		{
-			name: "扩展行情路由",
-			ref: v1InstrumentReference{ID: "gotdx:ex:31:HSI", Symbol: "HSI", Exchange: "HK",
-				ProviderRef: map[string]any{"kind": "ex", "category": 31}},
+			name: "index 主市场不匹配",
+			ref: protocol.InstrumentReference{
+				Id:          "gotdx:index:0:000001",
+				ProviderRef: protocol.ProviderRef{"kind": "index", "market": float64(0)},
+			},
+			wantErr: true,
+		},
+		{
+			name: "providerRef 缺少 market",
+			ref: protocol.InstrumentReference{
+				Id:          "gotdx:stock:1:600519",
+				ProviderRef: protocol.ProviderRef{"kind": "stock"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "扩展行情",
+			ref: protocol.InstrumentReference{
+				Id:          "gotdx:ex:31:HSI",
+				ProviderRef: protocol.ProviderRef{"kind": "ex", "category": float64(31)},
+			},
 			wantID: "gotdx:ex:31:HSI",
 		},
 	}
