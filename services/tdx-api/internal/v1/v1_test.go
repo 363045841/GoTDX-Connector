@@ -412,14 +412,14 @@ func TestV1BarsRejectsMissingMarket(t *testing.T) {
 	}
 }
 
-// 验证请求未声明周期的周期时返回 UNSUPPORTED_CAPABILITY，而非静默回退到日线。
+// 验证非规范周期写法在协议边界返回 INVALID_REQUEST，而非静默回退到日线。
 func TestV1BarsRejectsUnknownPeriod(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
 		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"period":"2min","adjustment":"none","aggregation":"original","limit":1}`)
 
 	if resp.Code != http.StatusBadRequest || !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
-		t.Fatalf("response = %s, want INVALID_REQUEST for closed enum period", resp.Body.String())
+		t.Fatalf("response = %s, want INVALID_REQUEST for non-canonical period", resp.Body.String())
 	}
 }
 

@@ -1189,51 +1189,20 @@ func (j *KLineAdjustment) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// 规范周期标识：正整数为分钟，或数量+单位 S/D/W/M；具体取值由数据源能力声明，不用固定枚举
 type KLinePeriod string
-
-const KLinePeriodA1 KLinePeriod = "1"
-const KLinePeriodA12M KLinePeriod = "12M"
-const KLinePeriodA15 KLinePeriod = "15"
-const KLinePeriodA240 KLinePeriod = "240"
-const KLinePeriodA30 KLinePeriod = "30"
-const KLinePeriodA3M KLinePeriod = "3M"
-const KLinePeriodA5 KLinePeriod = "5"
-const KLinePeriodA60 KLinePeriod = "60"
-const KLinePeriodD KLinePeriod = "D"
-const KLinePeriodM KLinePeriod = "M"
-const KLinePeriodW KLinePeriod = "W"
-
-var enumValues_KLinePeriod = []interface{}{
-	"1",
-	"5",
-	"15",
-	"30",
-	"60",
-	"240",
-	"D",
-	"W",
-	"M",
-	"3M",
-	"12M",
-}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *KLinePeriod) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
+	type Plain KLinePeriod
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
-	var ok bool
-	for _, expected := range enumValues_KLinePeriod {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
+	if matched, _ := regexp.MatchString(`^(?:[1-9][0-9]*[SDWM]|[1-9][0-9]*|[SDWM])$`, string(plain)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "", `^(?:[1-9][0-9]*[SDWM]|[1-9][0-9]*|[SDWM])$`)
 	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_KLinePeriod, v)
-	}
-	*j = KLinePeriod(v)
+	*j = KLinePeriod(plain)
 	return nil
 }
 

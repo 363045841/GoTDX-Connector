@@ -26,7 +26,7 @@ func TestTradingCalendarHoliday(t *testing.T) {
 			Id:          "gotdx:ex:47:rb2610",
 			ProviderRef: protocol.ProviderRef{"kind": "ex", "category": float64(47)},
 		},
-		Period:          protocol.KLinePeriodD,
+		Period:          protocol.KLinePeriod(periodDaily),
 		Adjustment:      protocol.KLineAdjustmentNone,
 		Aggregation:     protocol.BarAggregationOriginal,
 		AnchorTimestamp: int(anchor),

@@ -90,7 +90,7 @@ func handleV1TradingCalendar(c *gin.Context) {
 	}
 	venue, ok := futuresCalendarExchange("FUTURES", resolved.Symbol)
 	if resolved.Routing.Kind != instrument.Ex || !ok ||
-		req.Period != protocol.KLinePeriodD ||
+		req.Period != protocol.KLinePeriod(periodDaily) ||
 		req.Adjustment != protocol.KLineAdjustmentNone ||
 		req.Aggregation != protocol.BarAggregationOriginal {
 		writeV1Error(c, http.StatusUnprocessableEntity, v1CodeUnsupportedCapability, "trading calendar unavailable for this series")

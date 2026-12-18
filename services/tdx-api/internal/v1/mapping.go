@@ -16,16 +16,38 @@ import (
 const v1SourceID = "gotdx"
 
 // v1KLinePeriods 支持暴露的标准 K 线周期，与前端的 KLinePeriod 枚举对齐。
-var v1KLinePeriods = []protocol.KLinePeriod{
-	"1", "5", "15", "30", "60",
-	"D", "W", "M", "3M", "12M",
+// periodDaily 是日线规范周期标识，供翻译表、报价与交易日历共用同一字面量。
+const periodDaily = "D"
+
+// periodCategory 是 gotdx 周期翻译表的唯一条目：规范周期与 TDX K 线 category 一一对应。
+type periodCategory struct {
+	period   string
+	category uint16
 }
 
-// v1PeriodToCategory 标准周期到 gotdx K 线 category 的映射。
-var v1PeriodToCategory = map[string]uint16{
-	"1": 8, "5": 0, "15": 1, "30": 2, "60": 3,
-	"D": 4, "W": 5, "M": 6, "3M": 10, "12M": 11,
+// v1PeriodMappings 是唯一周期事实来源，按规范周期由细到粗排列；能力声明和请求校验映射都从它派生。
+var v1PeriodMappings = []periodCategory{
+	{"1", 8}, {"5", 0}, {"15", 1}, {"30", 2}, {"60", 3},
+	{periodDaily, 4}, {"W", 5}, {"M", 6}, {"3M", 10}, {"12M", 11},
 }
+
+// v1KLinePeriods 由同一张翻译表派生的能力声明顺序，禁止再单独维护周期字面量列表。
+var v1KLinePeriods = func() []protocol.KLinePeriod {
+	periods := make([]protocol.KLinePeriod, 0, len(v1PeriodMappings))
+	for _, mapping := range v1PeriodMappings {
+		periods = append(periods, protocol.KLinePeriod(mapping.period))
+	}
+	return periods
+}()
+
+// v1PeriodToCategory 是翻译表的请求路径索引，用于把规范周期映射为 gotdx K 线 category。
+var v1PeriodToCategory = func() map[string]uint16 {
+	periods := make(map[string]uint16, len(v1PeriodMappings))
+	for _, mapping := range v1PeriodMappings {
+		periods[mapping.period] = mapping.category
+	}
+	return periods
+}()
 
 // v1AdjustToUint 标准复权方式到 gotdx adjust 参数的映射。
 var v1AdjustToUint = map[string]uint16{
