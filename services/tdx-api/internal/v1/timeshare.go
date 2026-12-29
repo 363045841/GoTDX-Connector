@@ -10,7 +10,7 @@ import (
 
 	"KlineChartQuantGo/services/tdx-api/internal/domain"
 	"KlineChartQuantGo/services/tdx-api/internal/instrument"
-	"KlineChartQuantGo/services/tdx-api/internal/protocol"
+	"github.com/363045841/KLineChartQuant/protocol/generated/go"
 	"github.com/bensema/gotdx/proto"
 	"github.com/gin-gonic/gin"
 )
@@ -105,12 +105,12 @@ func handleV1TimeShareRange(fetch domain.Fetcher) gin.HandlerFunc {
 			writeV1Error(c, http.StatusBadRequest, v1CodeInvalidRequest, "invalid endTradingDate: "+err.Error())
 			return
 		}
-		resolved, apiErr, status := resolveInstrument(req.Instrument, nil)
+		resolved, apiErr, status := resolveInstrument(req.InstrumentId, nil)
 		if apiErr != nil {
 			writeV1APIError(c, apiErr, status)
 			return
 		}
-		days := make([]protocol.TimeShareDay, 0, req.Days)
+		days := make([]protocol.TimeShareSeries, 0, req.Days)
 		if resolved.Routing.Kind == instrument.Ex {
 			bars, err := v1ExRangeDays(fetch, resolved.Routing.Category, resolved.Symbol, end, req.Days)
 			if err != nil {
@@ -132,7 +132,7 @@ func handleV1TimeShareRange(fetch domain.Fetcher) gin.HandlerFunc {
 					writeV1UpstreamError(c, err)
 					return
 				}
-				days = append(days, protocol.TimeShareDay{TradingDate: bar.DateTime.Format("2006-01-02"), PreClose: &preClose, Items: v1TimeShareItems(points)})
+				days = append(days, protocol.TimeShareSeries{TradingDate: bar.DateTime.Format("2006-01-02"), PreClose: &preClose, Items: v1TimeShareItems(points)})
 			}
 		} else {
 			kind := string(resolved.Routing.Kind)
@@ -158,7 +158,7 @@ func handleV1TimeShareRange(fetch domain.Fetcher) gin.HandlerFunc {
 					writeV1UpstreamError(c, err)
 					return
 				}
-				days = append(days, protocol.TimeShareDay{TradingDate: bar.DateTime.Format("2006-01-02"), PreClose: &preClose, Items: v1TimeShareItems(points)})
+				days = append(days, protocol.TimeShareSeries{TradingDate: bar.DateTime.Format("2006-01-02"), PreClose: &preClose, Items: v1TimeShareItems(points)})
 			}
 		}
 
@@ -194,7 +194,7 @@ func handleV1Timeshare(fetch domain.Fetcher) gin.HandlerFunc {
 			writeV1Error(c, http.StatusBadRequest, v1CodeInvalidRequest, "invalid tradingDate: "+err.Error())
 			return
 		}
-		resolved, apiErr, status := resolveInstrument(req.Instrument, nil)
+		resolved, apiErr, status := resolveInstrument(req.InstrumentId, nil)
 		if apiErr != nil {
 			writeV1APIError(c, apiErr, status)
 			return
@@ -243,9 +243,10 @@ func handleV1Timeshare(fetch domain.Fetcher) gin.HandlerFunc {
 			}
 		}
 
-		writeV1Data(c, http.StatusOK, protocol.TimeShareData{
-			PreClose: &preClose,
-			Items:    v1TimeShareItems(points),
+		writeV1Data(c, http.StatusOK, protocol.TimeShareSeries{
+			TradingDate: req.TradingDate,
+			PreClose:    &preClose,
+			Items:       v1TimeShareItems(points),
 		})
 	}
 }

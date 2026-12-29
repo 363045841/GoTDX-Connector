@@ -11,7 +11,7 @@ import (
 	"KlineChartQuantGo/services/tdx-api/internal/client"
 	"KlineChartQuantGo/services/tdx-api/internal/domain"
 	"KlineChartQuantGo/services/tdx-api/internal/instrument"
-	"KlineChartQuantGo/services/tdx-api/internal/protocol"
+	"github.com/363045841/KLineChartQuant/protocol/generated/go"
 	"github.com/gin-gonic/gin"
 )
 
@@ -57,7 +57,7 @@ func handleV1Bars(fetch domain.Fetcher) gin.HandlerFunc {
 				fmt.Sprintf("limit must be between 1 and %d", v1MaxBarsPerRequest))
 			return
 		}
-		resolved, apiErr, status := resolveInstrument(req.Instrument, nil)
+		resolved, apiErr, status := resolveInstrument(req.InstrumentId, nil)
 		if apiErr != nil {
 			writeV1APIError(c, apiErr, status)
 			return

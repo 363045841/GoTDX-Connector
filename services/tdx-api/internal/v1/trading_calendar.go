@@ -12,7 +12,7 @@ import (
 	"unicode"
 
 	"KlineChartQuantGo/services/tdx-api/internal/instrument"
-	"KlineChartQuantGo/services/tdx-api/internal/protocol"
+	"github.com/363045841/KLineChartQuant/protocol/generated/go"
 	"github.com/gin-gonic/gin"
 	_ "modernc.org/sqlite"
 )
@@ -83,7 +83,7 @@ func handleV1TradingCalendar(c *gin.Context) {
 		writeV1Error(c, http.StatusBadRequest, v1CodeInvalidRequest, "invalid source, anchor, count or instrument")
 		return
 	}
-	resolved, apiErr, status := resolveInstrument(req.Instrument, nil)
+	resolved, apiErr, status := resolveInstrument(req.InstrumentId, nil)
 	if apiErr != nil {
 		writeV1APIError(c, apiErr, status)
 		return

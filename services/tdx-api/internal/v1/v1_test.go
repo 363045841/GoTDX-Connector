@@ -68,19 +68,19 @@ func TestV1ProbeOnline(t *testing.T) {
 		Data struct {
 			Status       string `json:"status"`
 			CheckedAt    int64  `json:"checkedAt"`
-			LatencyMs    int64  `json:"latencyMs"`
 			Capabilities struct {
 				InstrumentTypes []string `json:"instrumentTypes"`
-				Bars            struct {
-					Periods           []string `json:"periods"`
-					Adjustments       []string `json:"adjustments"`
-					MaxBarsPerRequest int      `json:"maxBarsPerRequest"`
-				} `json:"bars"`
-				TimeShare      bool `json:"timeShare"`
-				TimeShareRange struct {
-					MaxTradingDays int `json:"maxTradingDays"`
-				} `json:"timeShareRange"`
-				Depth bool `json:"depth"`
+				Aggregations    []string `json:"aggregations"`
+				Capabilities    struct {
+					Bars       *struct {
+						Periods           []string `json:"periods"`
+						Adjustments       []string `json:"adjustments"`
+						MaxBarsPerRequest *int     `json:"maxBarsPerRequest"`
+					} `json:"bars"`
+					TimeShare *struct {
+						MaxTradingDays *int `json:"maxTradingDays"`
+					} `json:"timeShare"`
+				} `json:"capabilities"`
 			} `json:"capabilities"`
 		} `json:"data"`
 		RequestID string `json:"requestId"`
@@ -92,17 +92,16 @@ func TestV1ProbeOnline(t *testing.T) {
 		t.Fatalf("probe = %#v, want online with requestId", body)
 	}
 	caps := body.Data.Capabilities
-	if caps.Bars.MaxBarsPerRequest != 798 {
-		t.Fatalf("bars.maxBarsPerRequest = %d, want 798", caps.Bars.MaxBarsPerRequest)
+	if caps.Capabilities.Bars == nil || caps.Capabilities.Bars.MaxBarsPerRequest == nil ||
+		*caps.Capabilities.Bars.MaxBarsPerRequest != 798 {
+		t.Fatalf("capabilities = %#v, want bars.maxBarsPerRequest 798", caps)
 	}
-	if len(caps.InstrumentTypes) != 6 || len(caps.Bars.Periods) != 10 {
+	if len(caps.InstrumentTypes) != 6 || len(caps.Capabilities.Bars.Periods) != 10 {
 		t.Fatalf("capabilities = %#v, want 6 instrumentTypes and 10 periods", caps)
 	}
-	if !caps.TimeShare || caps.Depth {
-		t.Fatalf("capabilities = %#v, want timeShare true depth false", caps)
-	}
-	if caps.TimeShareRange.MaxTradingDays != v1MaxTimeShareRangeDays {
-		t.Fatalf("timeShareRange = %#v, want maxTradingDays=%d", caps.TimeShareRange, v1MaxTimeShareRangeDays)
+	if caps.Capabilities.TimeShare == nil || caps.Capabilities.TimeShare.MaxTradingDays == nil ||
+		*caps.Capabilities.TimeShare.MaxTradingDays != v1MaxTimeShareRangeDays {
+		t.Fatalf("capabilities = %#v, want maxTradingDays=%d", caps, v1MaxTimeShareRangeDays)
 	}
 }
 
@@ -130,11 +129,14 @@ func TestV1ProbeDeclaresProtocolCapabilities(t *testing.T) {
 	))
 	resp := v1Request(router, http.MethodGet, "/api/v2/market-data/sources/gotdx/probe", "")
 
-	if !bytes.Contains(resp.Body.Bytes(), []byte(`"liveBars":true`)) || !bytes.Contains(resp.Body.Bytes(), []byte(`"aggregations":["original"]`)) {
+	if !bytes.Contains(resp.Body.Bytes(), []byte(`"aggregations":["original"]`)) ||
+		!bytes.Contains(resp.Body.Bytes(), []byte(`"timeShare":{"maxTradingDays":20}`)) {
 		t.Fatalf("response = %s, want protocol capabilities", resp.Body.String())
 	}
-	if bytes.Contains(resp.Body.Bytes(), []byte(`"historyCoverage"`)) || bytes.Contains(resp.Body.Bytes(), []byte(`"latencyMs"`)) {
-		t.Fatalf("response = %s, must not include removed fields", resp.Body.String())
+	for _, removed := range []string{`"liveBars"`, `"historyCoverage"`, `"latencyMs"`} {
+		if bytes.Contains(resp.Body.Bytes(), []byte(removed)) {
+			t.Fatalf("response = %s, must not include removed field %s", resp.Body.String(), removed)
+		}
 	}
 }
 
@@ -178,14 +180,15 @@ type v1SearchItem struct {
 	Name           string         `json:"name"`
 	InstrumentType string         `json:"instrumentType"`
 	Exchange       string         `json:"exchange"`
-	MarketModelID  string         `json:"marketModelId"`
-	ProviderRef    map[string]any `json:"providerRef"`
+	MarketModelID  string `json:"marketModelId"`
 	Capabilities   struct {
 		Bars struct {
 			Periods     []string `json:"periods"`
 			Adjustments []string `json:"adjustments"`
 		} `json:"bars"`
-		TimeShare bool `json:"timeShare"`
+		TimeShare *struct {
+			MaxTradingDays *int `json:"maxTradingDays"`
+		} `json:"timeShare"`
 	} `json:"capabilities"`
 }
 
@@ -233,8 +236,9 @@ func TestV1SearchMapsInstruments(t *testing.T) {
 	if index.InstrumentType != "index" || index.Exchange != "SH" {
 		t.Fatalf("index = %#v, want index SH", index)
 	}
-	if index.ProviderRef["kind"] != "index" || index.ProviderRef["market"] != float64(1) {
-		t.Fatalf("index providerRef = %#v, want index market 1", index.ProviderRef)
+	if !bytes.Contains(resp.Body.Bytes(), []byte(`"sourceId":"gotdx"`)) ||
+		bytes.Contains(resp.Body.Bytes(), []byte(`"providerRef"`)) {
+		t.Fatalf("items = %s, want sourceId and no connector-private providerRef", resp.Body.String())
 	}
 	if len(stock.Capabilities.Bars.Periods) != 10 {
 		t.Fatalf("periods = %v, want 10 standard periods", stock.Capabilities.Bars.Periods)
@@ -244,11 +248,11 @@ func TestV1SearchMapsInstruments(t *testing.T) {
 	}
 }
 
-// 验证 instrumentId 与 providerRef 路由互相矛盾时拒绝请求，不回落到任意一方。
-func TestV1BarsRejectsRoutingMismatch(t *testing.T) {
+// 验证非法 instrumentId 被拒绝，不猜测或回落到任意路由。
+func TestV1BarsRejectsInvalidInstrumentId(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:index:0:000001","providerRef":{"market":1,"kind":"index"}},"period":"D","adjustment":"none","aggregation":"original","limit":1}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:index:0:000001","period":"D","adjustment":"none","aggregation":"original","limit":1}`)
 	if resp.Code != http.StatusBadRequest || !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
 		t.Fatalf("response = %d %s, want 400 INVALID_REQUEST", resp.Code, resp.Body.String())
 	}
@@ -282,7 +286,7 @@ func TestV1BarsStock(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"qfq","aggregation":"original","limit":1}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","period":"D","adjustment":"qfq","aggregation":"original","limit":1}`)
 
 	var body struct {
 		Data struct {
@@ -336,7 +340,7 @@ func TestV1BarsStockBeforeCursor(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"none","aggregation":"original","limit":2,"beforeTimestamp":`+strconv.FormatInt(cursor.UnixMilli(), 10)+`}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","period":"D","adjustment":"none","aggregation":"original","limit":2,"beforeTimestamp":`+strconv.FormatInt(cursor.UnixMilli(), 10)+`}`)
 
 	var body struct {
 		Data struct {
@@ -370,7 +374,7 @@ func TestV1BarsIndex(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:index:1:000001","providerRef":{"market":1,"kind":"index"}},"period":"D","adjustment":"none","aggregation":"original","limit":1}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:index:1:000001","period":"D","adjustment":"none","aggregation":"original","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"close":3505`)) {
 		t.Fatalf("response = %s, want index close 3505", resp.Body.String())
@@ -394,18 +398,18 @@ func TestV1BarsEx(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:ex:31:HSI","providerRef":{"category":31,"kind":"ex"}},"period":"D","adjustment":"none","aggregation":"original","limit":1}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:ex:31:HSI","period":"D","adjustment":"none","aggregation":"original","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"close":18050`)) {
 		t.Fatalf("response = %s, want ex close 18050", resp.Body.String())
 	}
 }
 
-// 验证股票 K 线缺少 providerRef.market 时返回 INVALID_REQUEST。
-func TestV1BarsRejectsMissingMarket(t *testing.T) {
+// 验证缺少 instrumentId 时返回 INVALID_REQUEST，不沿传递链路猜测品种。
+func TestV1BarsRejectsMissingInstrumentId(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"kind":"stock"}},"period":"D","adjustment":"none","aggregation":"original","limit":1}`)
+		`{"sourceId":"gotdx","period":"D","adjustment":"none","aggregation":"original","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
 		t.Fatalf("response = %s, want INVALID_REQUEST", resp.Body.String())
@@ -416,7 +420,7 @@ func TestV1BarsRejectsMissingMarket(t *testing.T) {
 func TestV1BarsRejectsUnknownPeriod(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"period":"2min","adjustment":"none","aggregation":"original","limit":1}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","period":"2min","adjustment":"none","aggregation":"original","limit":1}`)
 
 	if resp.Code != http.StatusBadRequest || !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
 		t.Fatalf("response = %s, want INVALID_REQUEST for non-canonical period", resp.Body.String())
@@ -431,7 +435,7 @@ func TestV1BarsNoDataReturnsInstrumentNotFound(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"none","aggregation":"original","limit":1}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","period":"D","adjustment":"none","aggregation":"original","limit":1}`)
 
 	if resp.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404: %s", resp.Code, resp.Body.String())
@@ -449,7 +453,7 @@ func TestV1BarsCursorExhaustedReturnsSuccess(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"none","aggregation":"original","limit":1,"beforeTimestamp":1}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","period":"D","adjustment":"none","aggregation":"original","limit":1,"beforeTimestamp":1}`)
 
 	if resp.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", resp.Code, resp.Body.String())
@@ -463,7 +467,7 @@ func TestV1BarsCursorExhaustedReturnsSuccess(t *testing.T) {
 func TestV1BarsRejectsUnsupportedAdjustment(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:ex:31:HSI","providerRef":{"category":31,"kind":"ex"}},"period":"D","adjustment":"qfq","aggregation":"original","limit":1}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:ex:31:HSI","period":"D","adjustment":"qfq","aggregation":"original","limit":1}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"UNSUPPORTED_CAPABILITY"`)) {
 		t.Fatalf("response = %s, want UNSUPPORTED_CAPABILITY", resp.Body.String())
@@ -475,7 +479,7 @@ func TestV1BarsRejectsInvalidLimit(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	for _, limit := range []string{"", `,"limit":0`, `,"limit":799`} {
 		resp := v1Request(router, http.MethodPost, "/api/v2/market-data/bars",
-			`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"period":"D","adjustment":"none","aggregation":"original"`+limit+`}`)
+			`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","period":"D","adjustment":"none","aggregation":"original"`+limit+`}`)
 		if resp.Code != http.StatusBadRequest || !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
 			t.Fatalf("limit suffix %q response = %d %s, want INVALID_REQUEST", limit, resp.Code, resp.Body.String())
 		}
@@ -499,7 +503,7 @@ func TestV1TimeShareStock(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"tradingDate":"2026-07-24"}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","tradingDate":"2026-07-24"}`)
 
 	var body struct {
 		Data struct {
@@ -557,7 +561,7 @@ func TestV1TimeShareRangeStock(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare/range",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"endTradingDate":"2026-07-26","days":2}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","endTradingDate":"2026-07-26","days":2}`)
 
 	var body struct {
 		Data struct {
@@ -591,7 +595,7 @@ func TestV1TimeShareRangeRejectsInvalidDays(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	for _, days := range []int{0, v1MaxTimeShareRangeDays + 1} {
 		resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare/range",
-			`{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"market":1,"kind":"stock"}},"endTradingDate":"2026-07-24","days":`+strconv.Itoa(days)+`}`)
+			`{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","endTradingDate":"2026-07-24","days":`+strconv.Itoa(days)+`}`)
 		if resp.Code != http.StatusBadRequest || !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INVALID_REQUEST"`)) {
 			t.Fatalf("days %d response = %d %s, want INVALID_REQUEST", days, resp.Code, resp.Body.String())
 		}
@@ -612,7 +616,7 @@ func TestV1TimeShareEx(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:ex:31:HSI","providerRef":{"category":31,"kind":"ex"}},"tradingDate":"2026-07-24"}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:ex:31:HSI","tradingDate":"2026-07-24"}`)
 
 	var body struct {
 		Data struct {
@@ -641,7 +645,7 @@ func TestV1TimeShareExNoData(t *testing.T) {
 
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} }, fetch)
 	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/timeshare",
-		`{"sourceId":"gotdx","instrument":{"id":"gotdx:ex:31:HSI","providerRef":{"category":31,"kind":"ex"}},"tradingDate":"2026-07-24"}`)
+		`{"sourceId":"gotdx","instrumentId":"gotdx:ex:31:HSI","tradingDate":"2026-07-24"}`)
 
 	if !bytes.Contains(resp.Body.Bytes(), []byte(`"code":"INSTRUMENT_NOT_FOUND"`)) {
 		t.Fatalf("response = %s, want INSTRUMENT_NOT_FOUND", resp.Body.String())

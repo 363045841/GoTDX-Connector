@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"KlineChartQuantGo/services/tdx-api/internal/client"
-	"KlineChartQuantGo/services/tdx-api/internal/protocol"
+	"github.com/363045841/KLineChartQuant/protocol/generated/go"
 )
 
 // TestTradingCalendarHoliday 验证节假日数据库处理和节非交易日的跳过。
@@ -21,11 +21,8 @@ func TestTradingCalendarHoliday(t *testing.T) {
 	anchor := time.Date(2026, 2, 13, 15, 0, 0, 0, zone).UnixMilli()
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
 	body, err := json.Marshal(protocol.TradingCalendarRequest{
-		SourceId: "gotdx",
-		Instrument: protocol.InstrumentReference{
-			Id:          "gotdx:ex:47:rb2610",
-			ProviderRef: protocol.ProviderRef{"kind": "ex", "category": float64(47)},
-		},
+		SourceId:        "gotdx",
+		InstrumentId:    "gotdx:ex:47:rb2610",
 		Period:          protocol.KLinePeriod(periodDaily),
 		Adjustment:      protocol.KLineAdjustmentNone,
 		Aggregation:     protocol.BarAggregationOriginal,
@@ -53,7 +50,7 @@ func TestTradingCalendarHoliday(t *testing.T) {
 // TestTradingCalendarRejectsUnsupportedSeries 验证没有真实日历的交易所不提供预测标签。
 func TestTradingCalendarRejectsUnsupportedSeries(t *testing.T) {
 	router := newV1TestRouter(nil, func() client.Status { return client.Status{Ready: true} })
-	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/trading-calendar", `{"sourceId":"gotdx","instrument":{"id":"gotdx:stock:1:600519","providerRef":{"kind":"stock","market":1}},"period":"D","adjustment":"none","aggregation":"original","anchorTimestamp":1760000000000,"count":3}`)
+	resp := v1Request(router, http.MethodPost, "/api/v2/market-data/trading-calendar", `{"sourceId":"gotdx","instrumentId":"gotdx:stock:1:600519","period":"D","adjustment":"none","aggregation":"original","anchorTimestamp":1760000000000,"count":3}`)
 	if resp.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("unexpected response %d: %s", resp.Code, resp.Body.String())
 	}

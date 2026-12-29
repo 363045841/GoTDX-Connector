@@ -13,35 +13,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: go test -race ./...
-      - run: go vet ./...
-
-  protocol:
-    runs-on: ubuntu-latest
-    steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
           repository: 363045841/KLineChartQuant
           ref: main
           path: kmap-protocol
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26.13.0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
-      - run: pnpm install --frozen-lockfile
-        working-directory: kmap-protocol
-      - run: node scripts/generate-protocol.mjs --check
-        env:
-          KMAP_PROTOCOL_GENERATOR: ${{ github.workspace }}/kmap-protocol/protocol/generate.mjs
+      # 协议契约来自主仓单一发布模块；CI 用同一次检出的主仓源码覆盖本地开发路径。
+      - run: go mod edit '-replace=github.com/363045841/KLineChartQuant/protocol/generated/go=./kmap-protocol/protocol/generated/go'
+      - run: go test -race ./...
+      - run: go vet ./...

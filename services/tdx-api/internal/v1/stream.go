@@ -17,7 +17,7 @@ import (
 	"KlineChartQuantGo/services/tdx-api/internal/domain"
 	"KlineChartQuantGo/services/tdx-api/internal/instrument"
 	"KlineChartQuantGo/services/tdx-api/internal/live"
-	"KlineChartQuantGo/services/tdx-api/internal/protocol"
+	"github.com/363045841/KLineChartQuant/protocol/generated/go"
 	"github.com/bensema/gotdx/proto"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -313,7 +313,7 @@ func writeLiveFrame(w io.Writer, seq *int64, instrumentID string, ev live.Event)
 func encodeLiveFrame(instrumentID string, ev live.Event, seq int64) ([]byte, error) {
 	switch ev.Type {
 	case live.EventSnapshot:
-		bars := make([]protocol.StreamBar, 0, len(ev.Bars))
+		bars := make([]protocol.Bar, 0, len(ev.Bars))
 		for _, bar := range ev.Bars {
 			bars = append(bars, streamBarFromLive(bar))
 		}
@@ -355,9 +355,9 @@ func encodeLiveFrame(instrumentID string, ev live.Event, seq int64) ([]byte, err
 	}
 }
 
-// streamBarFromLive 将领域 K 线映射为协议生成的 StreamBar。
-func streamBarFromLive(bar live.Bar) protocol.StreamBar {
-	return protocol.StreamBar{
+// streamBarFromLive 将领域 K 线映射为共享的协议 Bar。
+func streamBarFromLive(bar live.Bar) protocol.Bar {
+	return protocol.Bar{
 		Timestamp: int(bar.Timestamp),
 		Open:      bar.Open,
 		High:      bar.High,

@@ -456,16 +456,17 @@ func TestV1CapabilitiesDeclareLiveBars(t *testing.T) {
 		func() error { return nil },
 	))
 	probe := v1Request(router, http.MethodGet, "/probe-live", "")
-	if !strings.Contains(probe.Body.String(), `"liveBars":true`) {
-		t.Fatalf("probe = %s, want liveBars true", probe.Body.String())
+	if strings.Contains(probe.Body.String(), `"liveBars"`) || !strings.Contains(probe.Body.String(), `"timeShare":{"maxTradingDays":20}`) {
+		t.Fatalf("probe = %s, want nested capabilities without liveBars", probe.Body.String())
 	}
 	search := v1Request(router, http.MethodPost, "/api/v2/market-data/instruments/search", `{"sourceId":"gotdx","keyword":"600519","limit":10}`)
-	if !strings.Contains(search.Body.String(), `"timeShare":true`) || !strings.Contains(search.Body.String(), `"tradingCalendar":false`) {
-		t.Fatalf("search = %s, want explicit instrument capabilities", search.Body.String())
+	if !strings.Contains(search.Body.String(), `"timeShare":{"maxTradingDays":20}`) ||
+		strings.Contains(search.Body.String(), `"tradingCalendar"`) {
+		t.Fatalf("search = %s, want capability block to declare only supported features", search.Body.String())
 	}
 	caps := v1InstrumentCapabilitiesFor(domain.KindEx)
-	if !caps.TimeShare || caps.TradingCalendar {
-		t.Fatalf("ex caps = %#v, want timeShare true tradingCalendar false", caps)
+	if caps.TimeShare == nil || caps.TradingCalendar != nil {
+		t.Fatalf("ex caps = %#v, want timeShare declared and tradingCalendar omitted", caps)
 	}
 }
 

@@ -12,7 +12,7 @@ import (
 	"KlineChartQuantGo/services/tdx-api/internal/directory"
 	"KlineChartQuantGo/services/tdx-api/internal/domain"
 	"KlineChartQuantGo/services/tdx-api/internal/live"
-	"KlineChartQuantGo/services/tdx-api/internal/protocol"
+	"github.com/363045841/KLineChartQuant/protocol/generated/go"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )

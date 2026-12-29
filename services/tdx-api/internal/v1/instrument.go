@@ -1,5 +1,5 @@
-// V1 品种解析层：把 instrumentId 与 providerRef 统一解析为唯一路由。
-// 路由只允许指向一个事实源，任何字段冲突都直接拒绝，不做兜底下猜。
+// V1 品种解析层：由协议稳定 instrumentId 解析内部路由。
+// 路由只允许指向一个事实源，非法 ID 直接拒绝，不做兜底下猜。
 package v1
 
 import (
@@ -9,7 +9,6 @@ import (
 
 	"KlineChartQuantGo/services/tdx-api/internal/directory"
 	"KlineChartQuantGo/services/tdx-api/internal/instrument"
-	"KlineChartQuantGo/services/tdx-api/internal/protocol"
 )
 
 // resolvedInstrument 解析后的品种信息，ID 与 Exchange 均由路由规范生成。
@@ -20,30 +19,17 @@ type resolvedInstrument struct {
 	Routing  instrument.Routing
 }
 
-// resolveInstrument 解析协议品种引用。
-// 引用要求同时携带 id 与 providerRef；两者如果都能解析出路由必须完全一致。
-func resolveInstrument(ref protocol.InstrumentReference, cache *directory.Cache) (resolvedInstrument, *v1APIError, int) {
-	rawID := strings.TrimSpace(ref.Id)
-	if rawID == "" {
-		return resolvedInstrument{}, invalidRequest(fmt.Errorf("instrument.id is required")), http.StatusBadRequest
+// resolveInstrument 解析协议稳定 instrumentId。
+// 只接受目录约定的稳定 ID，路由参数完全由 ID 解码并校验。
+func resolveInstrument(rawID string, cache *directory.Cache) (resolvedInstrument, *v1APIError, int) {
+	trimmed := strings.TrimSpace(rawID)
+	if trimmed == "" {
+		return resolvedInstrument{}, invalidRequest(fmt.Errorf("instrumentId is required")), http.StatusBadRequest
 	}
-	idRouting, symbol, err := instrument.ParseID(rawID, v1SourceID)
+	routing, symbol, err := instrument.ParseID(trimmed, v1SourceID)
 	if err != nil {
 		return resolvedInstrument{}, invalidRequest(err), http.StatusBadRequest
 	}
-
-	refRouting, ok, err := instrument.ParseRef(map[string]any(ref.ProviderRef))
-	if err != nil {
-		return resolvedInstrument{}, invalidRequest(err), http.StatusBadRequest
-	}
-	if !ok {
-		return resolvedInstrument{}, invalidRequest(fmt.Errorf("providerRef is required")), http.StatusBadRequest
-	}
-	if refRouting != idRouting {
-		return resolvedInstrument{}, invalidRequest(fmt.Errorf(
-			"instrumentId %q and providerRef %v disagree", rawID, ref.ProviderRef)), http.StatusBadRequest
-	}
-	routing := idRouting
 	if err := routing.Validate(symbol); err != nil {
 		return resolvedInstrument{}, invalidRequest(err), http.StatusBadRequest
 	}
@@ -59,7 +45,7 @@ func resolveInstrument(ref protocol.InstrumentReference, cache *directory.Cache)
 			exchange = item.Exchange
 			if item.Routing != routing {
 				return resolvedInstrument{}, invalidRequest(fmt.Errorf(
-					"instrumentId %q does not match directory routing %v", rawID, item.Routing)), http.StatusBadRequest
+					"instrumentId %q does not match directory routing %v", trimmed, item.Routing)), http.StatusBadRequest
 			}
 		}
 	}
@@ -106,7 +92,7 @@ func lookupInstrument(cache *directory.Cache, symbol string) (directory.Item, *v
 		}
 		return directory.Item{}, &v1APIError{
 			Code:    v1CodeInvalidRequest,
-			Message: fmt.Sprintf("symbol %q is ambiguous; pass instrumentId or providerRef (candidates: %v)", symbol, candidates),
+			Message: fmt.Sprintf("symbol %q is ambiguous; pass instrumentId (candidates: %v)", symbol, candidates),
 		}, http.StatusBadRequest
 	}
 }

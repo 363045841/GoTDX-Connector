@@ -8,7 +8,7 @@ import (
 
 	"KlineChartQuantGo/services/tdx-api/internal/directory"
 	"KlineChartQuantGo/services/tdx-api/internal/domain"
-	"KlineChartQuantGo/services/tdx-api/internal/protocol"
+	"github.com/363045841/KLineChartQuant/protocol/generated/go"
 	"github.com/bensema/gotdx/proto"
 )
 
@@ -60,15 +60,15 @@ func v1SourceCapabilitiesFor() protocol.SourceCapabilities {
 		InstrumentTypes: []protocol.InstrumentType{
 			"stock", "index", "fund", "future", "option", "forex",
 		},
-		Bars: &protocol.BarCapability{
-			Periods:           append([]protocol.KLinePeriod(nil), v1KLinePeriods...),
-			Adjustments:       []protocol.KLineAdjustment{"qfq", "hfq", "none"},
-			MaxBarsPerRequest: intPtr(v1MaxBarsPerRequest),
+		Aggregations: []protocol.BarAggregation{protocol.BarAggregationOriginal},
+		Capabilities: protocol.Capabilities{
+			Bars: &protocol.BarCapability{
+				Periods:           append([]protocol.KLinePeriod(nil), v1KLinePeriods...),
+				Adjustments:       []protocol.KLineAdjustment{"qfq", "hfq", "none"},
+				MaxBarsPerRequest: intPtr(v1MaxBarsPerRequest),
+			},
+			TimeShare: &protocol.TimeShareCapability{MaxTradingDays: intPtr(v1MaxTimeShareRangeDays)},
 		},
-		Aggregations:   []protocol.BarAggregation{protocol.BarAggregationOriginal},
-		LiveBars:       true,
-		TimeShare:      true,
-		TimeShareRange: &protocol.TimeShareRangeCapability{MaxTradingDays: v1MaxTimeShareRangeDays},
 	}
 }
 
@@ -111,7 +111,7 @@ func v1MarketModels() []protocol.MarketModel {
 
 // v1InstrumentCapabilitiesFor 返回指定 kind 品种实际支持的能力声明。
 // kind=stock 支持复权；index/ex 不支持复权；实时 K 线仅 A 股/指数提供。
-func v1InstrumentCapabilitiesFor(kind string) protocol.InstrumentCapabilities {
+func v1InstrumentCapabilitiesFor(kind string) protocol.Capabilities {
 	adjustments := []protocol.KLineAdjustment{protocol.KLineAdjustmentNone}
 	if kind == domain.KindStock {
 		adjustments = []protocol.KLineAdjustment{
@@ -120,15 +120,13 @@ func v1InstrumentCapabilitiesFor(kind string) protocol.InstrumentCapabilities {
 			protocol.KLineAdjustmentNone,
 		}
 	}
-	return protocol.InstrumentCapabilities{
-		Bars: protocol.BarCapability{
+	return protocol.Capabilities{
+		Bars: &protocol.BarCapability{
 			Periods:           append([]protocol.KLinePeriod(nil), v1KLinePeriods...),
 			Adjustments:       adjustments,
 			MaxBarsPerRequest: intPtr(v1MaxBarsPerRequest),
 		},
-		TradingCalendar: false,
-		TimeShare:       true,
-		TimeShareRange:  &protocol.TimeShareRangeCapability{MaxTradingDays: v1MaxTimeShareRangeDays},
+		TimeShare: &protocol.TimeShareCapability{MaxTradingDays: intPtr(v1MaxTimeShareRangeDays)},
 	}
 }
 
@@ -138,7 +136,11 @@ func intPtr(value int) *int { return &value }
 // v1AdjustmentSupported 判断复权方式是否在指定 kind 的支持范围内。
 func v1AdjustmentSupported(kind, adjustment string) bool {
 	target := protocol.KLineAdjustment(adjustment)
-	for _, a := range v1InstrumentCapabilitiesFor(kind).Bars.Adjustments {
+	bars := v1InstrumentCapabilitiesFor(kind).Bars
+	if bars == nil {
+		return false
+	}
+	for _, a := range bars.Adjustments {
 		if a == target {
 			return true
 		}
@@ -214,7 +216,8 @@ func toV1Instrument(item directory.Item) protocol.InstrumentDescriptor {
 	instrumentType := v1InstrumentType(item.Exchange, kind)
 	caps := v1InstrumentCapabilitiesFor(kind)
 	if _, ok := futuresCalendarExchange(item.Exchange, item.Symbol); ok {
-		caps.TradingCalendar = true
+		tradingCalendar := protocol.CapabilitiesTradingCalendar(true)
+		caps.TradingCalendar = &tradingCalendar
 	}
 	currency := v1ExchangeToCurrency(item.Exchange)
 	return protocol.InstrumentDescriptor{
@@ -226,7 +229,6 @@ func toV1Instrument(item directory.Item) protocol.InstrumentDescriptor {
 		Exchange:       item.Exchange,
 		MarketModelId:  v1ExchangeToMarketModel(item.Exchange),
 		Currency:       &currency,
-		ProviderRef:    protocol.ProviderRef(item.Routing.ProviderRef()),
 		Capabilities:   caps,
 	}
 }

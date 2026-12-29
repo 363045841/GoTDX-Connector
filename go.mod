@@ -3,6 +3,7 @@ module KlineChartQuantGo
 go 1.27.0
 
 require (
+	github.com/363045841/KLineChartQuant/protocol/generated/go v0.0.0
 	github.com/bensema/gotdx v0.0.0-20260829054546-d2b25b98e97e
 	github.com/gin-gonic/gin v1.12.0
 	github.com/google/uuid v1.6.0
@@ -47,3 +48,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+replace github.com/363045841/KLineChartQuant/protocol/generated/go => D:\Code\kmap\kmap\protocol\generated\go
