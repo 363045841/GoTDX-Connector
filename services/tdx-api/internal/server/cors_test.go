@@ -4,6 +4,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"KlineChartQuantGo/services/tdx-api/internal/client"
@@ -24,5 +25,8 @@ func TestPrivateNetworkAccessPreflight(t *testing.T) {
 	}
 	if got := response.Header().Get("Access-Control-Allow-Private-Network"); got != "true" {
 		t.Fatalf("Access-Control-Allow-Private-Network = %q, want true", got)
+	}
+	if got := response.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(got, "X-Request-Timeout-Ms") {
+		t.Fatalf("Access-Control-Allow-Headers = %q, want X-Request-Timeout-Ms allowed", got)
 	}
 }
