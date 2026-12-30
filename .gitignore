@@ -1,3 +1,5 @@
 .codegraph/codegraph.db
 *.exe
 /data/
+go.work
+go.work.sum

@@ -48,5 +48,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
-
-replace github.com/363045841/KLineChartQuant/protocol/generated/go => D:/Code/KCQ/protocol/generated/go
